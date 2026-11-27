@@ -24,14 +24,35 @@ so it also works from a clean build of the sample scene.
 | `Left Shift` | Sprint |
 | `Space` | Jump |
 | `E` | Talk to the instructor / start the challenge / enter a station |
+| `1` `2` `3` `4` | Answer A / B / C / D without the mouse |
 | `V` | Toggle first-person / third-person view |
 | `F` | National-anthem stance, hand over the heart (auto-switches to third person) |
 | `G` | Play / stop Lupang Hinirang |
 | `Middle Mouse` | Third person only: swing the camera around to the character's front |
 | `Esc` | Pause / resume / close a challenge |
 
+## Options
+
+`OPTIONS` opens the sound and display screen, from the main menu and from the
+pause card, so the mix can be fixed mid-run:
+
+- **MUSIC VOLUME** drives the campus theme, the menu theme and the anthem
+  together.
+- **BRIGHTNESS** is a multiplier from 0.6 to 1.4 applied to the 3D view only.
+  Below 1 a black tint dims the scene, above 1 a white tint lifts it, and the
+  interface is drawn on top of the tint so the menus stay readable at either
+  extreme.
+
+Both apply immediately. `BACK` or `ESC` returns to whichever screen opened it:
+the main menu, or the pause card.
+
 ## How to play
 
+- The main menu keeps `START QUEST`. Pressing it opens the difficulty screen:
+  `EASY` (8 minutes, warm-up questions), `MEDIUM` (6 minutes, standard
+  questions) or `HARD` (4 minutes, trick questions). `BACK` or `ESC` returns to
+  the menu. The tier also picks which question pool each station draws from, and
+  the choice is shown on the HUD for the whole run.
 - You spawn facing Ma'am Rivera, the instructor standing on the main walk. The
   run opens in a briefing: the mission clock is stopped and the stations are
   inactive, so you can walk the whole campus first and get your bearings.
@@ -41,13 +62,16 @@ so it also works from a clean build of the sample scene.
 - Follow the glowing beacons to the five station buildings around the plaza.
 - Press `E` near a station to open its multiple-choice challenge. The clock
   keeps running while a challenge is open, and a live clock shows on the card.
-- Each subject draws a random question from a pool of 8, and the answer options
-  are shuffled, so every run presents a different set.
+- Each subject draws a random question from a pool of 5 for the chosen
+  difficulty, and the answer options are shuffled, so every run presents a
+  different set.
 - Answer correctly to score. A wrong answer costs 10 seconds but lets you retry.
+  Answers can be clicked, or picked with `1`-`4` for A-D.
 - Clearing all five stations lights the gold Graduation Gate beacon.
 - Walk through the gate to graduate. There is no key to press: the arch is a
   trigger, and crossing it with every station cleared ends the run.
-- The mission clock is 420 seconds. If it reaches zero, it is game over.
+- The mission clock is 480, 360 or 240 seconds depending on the difficulty. If
+  it reaches zero, it is game over.
 - Press `V` to switch views. Third-person shows a blocky avatar with a walk
   cycle that swings faster when you sprint and settles when you stand still.
 - Press `F` to hold the national-anthem stance: right hand flat over the heart,
@@ -84,8 +108,10 @@ so it also works from a clean build of the sample scene.
 
 ## Game states
 
-`MainMenu` → `Instructions` → `Briefing` → `Playing` ↔ `Challenge` / `Paused` →
-`Graduation` → `Victory` or `GameOver`. State, timer, scoring and transitions are
+`MainMenu` → `Difficulty` → `Briefing` → `Playing` ↔ `Challenge` / `Paused` →
+`Graduation` → `Victory` or `GameOver`, with `Instructions` and `Options`
+reachable from both the main menu and the pause card. State, timer, scoring and
+transitions are
 owned by `QuestGame`; other systems call into it rather than into each other.
 `Briefing` is roam-only: `FirstPersonPlayer` runs, the clock does not, and
 `NearestStation` is never consulted until the instructor starts the run.
@@ -101,11 +127,16 @@ survive the change.
 ## Systems
 
 - `CampusQuestBootstrap` — runtime entry point; builds everything after scene load.
-- `QuestGame` — state machine, mission clock, challenge flow, scoring, win/lose.
+- `QuestGame` — state machine, mission clock, difficulty selection, challenge
+  flow, scoring, win/lose.
+- `DifficultyKit` — what a tier means: the clock (480 / 360 / 240 s), the HUD
+  label and colour, and the menu blurb, all keyed in one place.
 - `CampusWorld` — procedural campus ground, paths, buildings, signage, the
   fenced perimeter, the graduation gate and the planted eco garden.
-- `ChallengeSystem` — per-subject question pools (8 each) for the five stations.
-- `ChallengeStation` — station data, random question draw, option shuffle, beacon, solved state.
+- `ChallengeSystem` — three question tiers per subject, five questions each, and
+  `PoolFor(title, difficulty)` to hand a station the right one.
+- `ChallengeStation` — station data, difficulty pool swap, random question draw,
+  option shuffle, beacon, solved state.
 - `FirstPersonPlayer` — character controller: WASD, mouse look, sprint, jump.
 - `GraduationGown` — the academic toga (robe, gold trim, bell sleeves,
   mortarboard, cord and tassel) built on the avatar and revealed at the gate.

@@ -57,6 +57,20 @@ public sealed class ChallengeStation : MonoBehaviour
     public bool IsCorrect(int choice) => choice == CorrectIndex;
 
     /// <summary>
+    /// Swaps the tier the station draws from. Called when a difficulty is chosen,
+    /// before the run resets, so the first card a player sees already matches the
+    /// tier they picked.
+    /// </summary>
+    public void SetPool(ChallengeQuestion[] source)
+    {
+        if (source == null || source.Length == 0)
+            return;
+
+        pool = source;
+        SelectQuestion();
+    }
+
+    /// <summary>
     /// Draws a random question from the pool and shuffles its options so the
     /// correct answer is not always in the same slot. Called on every new run.
     /// </summary>

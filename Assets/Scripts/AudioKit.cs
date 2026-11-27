@@ -29,6 +29,8 @@ public sealed class AudioKit : MonoBehaviour
     private AudioClip correct;
     private AudioClip wrong;
     private AudioClip victory;
+    private AudioClip gameOver;
+    private AudioClip[] steps;
     private AudioClip musicClip;
     private AudioClip menuClip;
     private bool musicMuted;
@@ -72,6 +74,15 @@ public sealed class AudioKit : MonoBehaviour
         correct = Tone("Correct", new[] { 523.25f, 659.25f, 783.99f }, 0.42f, 0.45f);
         wrong = Tone("Incorrect", new[] { 196f, 185f }, 0.32f, 0.45f);
         victory = Tone("Victory", new[] { 392f, 523.25f, 659.25f, 783.99f, 1046.5f }, 1.2f, 0.4f);
+
+        // A loss needs its own cue. Reusing the wrong-answer sting made a lost run
+        // sound like a mistyped option, so the bell falls through a minor triad
+        // instead: it descends, and it is twice as long as a single mistake.
+        gameOver = Tone("Game Over", new[] { 392f, 311.13f, 233.08f, 174.61f }, 1.6f, 0.38f);
+
+        // Two short noise bursts, alternating, so a walk cycle does not retrigger
+        // an identical sample every stride and sound like a metronome.
+        steps = new[] { Footstep("Footstep A", 0.16f, 0.34f), Footstep("Footstep B", 0.13f, 0.29f) };
 
         var hum = Tone("Campus Hum", new[] { 55f, 82.5f }, 2f, 0.5f);
         ambience.clip = hum;
@@ -160,10 +171,29 @@ public sealed class AudioKit : MonoBehaviour
 
     public bool AnthemPlaying => anthem != null && anthem.isPlaying;
 
+    /// <summary>Current background level, so a slider can open showing the truth.</summary>
+    public float MusicVolume => music != null ? music.volume : DefaultMusicVolume;
+
     public void PlayClick() => effects.PlayOneShot(click);
     public void PlayCorrect() => effects.PlayOneShot(correct);
     public void PlayWrong() => effects.PlayOneShot(wrong);
     public void PlayVictory() => effects.PlayOneShot(victory);
+    public void PlayGameOver() => effects.PlayOneShot(gameOver);
+
+    /// <summary>
+    /// One stride landing. The player alternates the two samples itself, so this
+    /// takes the side it wants instead of keeping a counter here; the kit stays a
+    /// box of sounds with no idea who is walking on it.
+    /// </summary>
+    public void PlayFootstep(int side, float volume)
+    {
+        if (effects == null || steps == null || steps.Length == 0)
+            return;
+
+        var clip = steps[Mathf.Abs(side) % steps.Length];
+        if (clip != null)
+            effects.PlayOneShot(clip, volume);
+    }
 
     public void PlayMusic()
     {
@@ -227,6 +257,41 @@ public sealed class AudioKit : MonoBehaviour
             for (int f = 0; f < frequencies.Length; f++)
                 wave += Mathf.Sin(2f * Mathf.PI * frequencies[f] * t);
             samples[i] = wave / frequencies.Length * envelope * volume;
+        }
+
+        var clip = AudioClip.Create(name, length, 1, sampleRate, false);
+        clip.SetData(samples, 0);
+        return clip;
+    }
+
+    /// <summary>
+    /// A step is filtered noise, not a tone: gravel and paving do not have a
+    /// pitch. White noise through a one-pole low-pass gives the dull thud, and a
+    /// short exponential decay keeps it from overlapping the next stride.
+    /// </summary>
+    private static AudioClip Footstep(string name, float duration, float volume)
+    {
+        const int sampleRate = 44100;
+        int length = Mathf.CeilToInt(sampleRate * duration);
+        var samples = new float[length];
+
+        // Seeded so the two samples differ from each other but not from run to
+        // run; an unseeded Random would rebuild a different clip every load.
+        var noise = new System.Random(name.GetHashCode());
+        float smoothed = 0f;
+
+        for (int i = 0; i < length; i++)
+        {
+            float t = (float)i / sampleRate;
+            float white = (float)(noise.NextDouble() * 2.0 - 1.0);
+
+            // One-pole low-pass at roughly 900 Hz removes the hiss and leaves the
+            // body of the footfall.
+            smoothed += (white - smoothed) * 0.12f;
+
+            float attack = Mathf.Clamp01(t / 0.004f);
+            float decay = Mathf.Exp(-t * 26f);
+            samples[i] = smoothed * attack * decay * volume;
         }
 
         var clip = AudioClip.Create(name, length, 1, sampleRate, false);

@@ -9,9 +9,8 @@ using UnityEngine.SceneManagement;
 /// </summary>
 public sealed class QuestGame : MonoBehaviour
 {
-    public enum State { MainMenu, Instructions, Briefing, Playing, Challenge, Paused, Graduation, Victory, GameOver }
+    public enum State { MainMenu, Difficulty, Instructions, Options, Briefing, Playing, Challenge, Paused, Graduation, Victory, GameOver }
 
-    private const float MissionSeconds = 420f;
     private const float WrongAnswerPenalty = 10f;
     private const float GateRadius = 4.5f;
 
@@ -32,8 +31,19 @@ public sealed class QuestGame : MonoBehaviour
 
     private State state;
     private State instructionsReturn;
+    private State optionsReturn;
     private State pauseReturn = State.Playing;
-    private float timeLeft = MissionSeconds;
+
+    // Hidden side quest: four paper notes on the back walls of the four
+    // buildings. Not listed in HOW TO PLAY. Portal spawns on the fourth find.
+    private int sideQuestScrolls;
+    private const int SideQuestTotal = 4;
+    private bool sideQuestPortalSpawned;
+    private bool sideQuestVideoPlaying;
+    private float sideQuestVideoTimer;
+    private const float SideQuestVideoLength = 17f;
+    private QuestDifficulty difficulty = QuestDifficulty.Medium;
+    private float timeLeft;
     private float graduationTimer;
     private int solvedCount;
     private int score;
@@ -49,10 +59,15 @@ public sealed class QuestGame : MonoBehaviour
     public int TotalStations => stations.Count;
     public int Score => score;
     public float TimeLeft => timeLeft;
-    public float MissionSecondsTotal => MissionSeconds;
+    public float MissionSecondsTotal => DifficultyKit.SecondsFor(difficulty);
+    public QuestDifficulty Difficulty => difficulty;
+    public string DifficultyLabel => DifficultyKit.LabelFor(difficulty);
     public IReadOnlyList<ChallengeStation> Stations => stations;
     public Vector3 GatePosition => gatePosition;
     public bool AllSolved => solvedCount >= stations.Count && stations.Count > 0;
+
+    /// <summary>Sound kit, for systems that need a cue without owning one.</summary>
+    public AudioKit Audio => audioKit;
 
     public void Initialize()
     {
@@ -74,6 +89,14 @@ public sealed class QuestGame : MonoBehaviour
 
     private void Update()
     {
+        if (sideQuestVideoPlaying)
+        {
+            sideQuestVideoTimer += Time.unscaledDeltaTime;
+            if (sideQuestVideoTimer >= SideQuestVideoLength)
+                StopSideQuestVideo();
+            return;
+        }
+
         var keyboard = Keyboard.current;
 
         // The mission clock keeps running while a challenge card is open.
@@ -86,6 +109,22 @@ public sealed class QuestGame : MonoBehaviour
                 EndRun(false);
                 return;
             }
+        }
+
+        if (state == State.Difficulty)
+        {
+            // The tier picker is a menu screen, not part of the run: ESC backs out
+            // to the main menu instead of pausing anything.
+            if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
+                CloseDifficulty();
+            return;
+        }
+
+        if (state == State.Options)
+        {
+            if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
+                CloseOptions();
+            return;
         }
 
         if (state == State.Graduation)
@@ -137,19 +176,57 @@ public sealed class QuestGame : MonoBehaviour
                 audioKit.ToggleAnthem();
 
             if (keyboard != null && keyboard.eKey.wasPressedThisFrame)
-                TryInteract();
+            {
+                if (!TryCollectNearbyScroll())
+                    TryInteract();
+            }
 
             ui.UpdateHud(this, PromptForPlayer());
         }
         else if (state == State.Challenge)
         {
             ui.UpdateHudTimer(timeLeft);
-            if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
-                CloseChallenge();
+            if (keyboard != null)
+            {
+                if (keyboard.escapeKey.wasPressedThisFrame)
+                    CloseChallenge();
+                else
+                    ReadAnswerKeys();
+            }
         }
         else if (state == State.Paused && keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
         {
             Resume();
+        }
+    }
+
+    /// <summary>
+    /// Digits 1-4 pick an answer, so the challenge card is playable without
+    /// leaving the mouse parked over a button. Bounded by the live option count
+    /// because the pools are not all four-wide.
+    /// </summary>
+    private void ReadAnswerKeys()
+    {
+        if (activeStation == null || activeStation.Options == null)
+            return;
+
+        var keys = Keyboard.current;
+        if (keys == null)
+            return;
+
+        int options = activeStation.Options.Length;
+        var digits = new[]
+        {
+            keys.digit1Key, keys.digit2Key, keys.digit3Key, keys.digit4Key,
+        };
+
+        for (int i = 0; i < digits.Length && i < options; i++)
+        {
+            if (!digits[i].wasPressedThisFrame)
+                continue;
+
+            SubmitAnswer(i);
+            return;
         }
     }
 
@@ -182,6 +259,15 @@ public sealed class QuestGame : MonoBehaviour
         var neighbour = NearestNpc();
         if (neighbour != null)
             return "Press E to talk to " + neighbour.DisplayName;
+
+        // Hidden side quest: a subtle prompt only when standing next to a note.
+        foreach (var s in FindObjectsOfType<SideQuestScroll>())
+        {
+            if (s.collected)
+                continue;
+            if (Vector3.Distance(player.transform.position, s.transform.position) <= 2.2f)
+                return "Press E to pick up a hidden note";
+        }
 
         var nearest = NearestStation();
         if (nearest != null)
@@ -335,6 +421,18 @@ public sealed class QuestGame : MonoBehaviour
 
     public void StartRun()
     {
+        StartRun(difficulty);
+    }
+
+    /// <summary>
+    /// Starts a run at the tier picked on the main menu. The station pools are
+    /// swapped before the reset, so every station already holds a question from
+    /// the right tier by the time the briefing opens.
+    /// </summary>
+    public void StartRun(QuestDifficulty tier)
+    {
+        difficulty = tier;
+        ApplyDifficulty();
         ResetRun();
 
         // The run opens in a briefing, not on the clock: the player is free to
@@ -352,6 +450,12 @@ public sealed class QuestGame : MonoBehaviour
             instructor.Greet();
     }
 
+    private void ApplyDifficulty()
+    {
+        for (int i = 0; i < stations.Count; i++)
+            stations[i].SetPool(ChallengeSystem.PoolFor(stations[i].Title, difficulty));
+    }
+
     /// <summary>Leaves the briefing and starts the mission clock.</summary>
     private void BeginMission()
     {
@@ -360,6 +464,7 @@ public sealed class QuestGame : MonoBehaviour
 
         state = State.Playing;
         pauseReturn = State.Playing;
+        Time.timeScale = 1f;
         if (instructor != null)
             instructor.HideBubble();
         ui.ResetHud();
@@ -430,6 +535,108 @@ public sealed class QuestGame : MonoBehaviour
         SetCursor(true);
     }
 
+    /// <summary>Second menu screen: the three tiers, reached from START QUEST.</summary>
+    public void OpenDifficulty()
+    {
+        if (state != State.MainMenu)
+            return;
+
+        state = State.Difficulty;
+        audioKit.PlayClick();
+        ui.ShowDifficulty();
+    }
+
+    public void CloseDifficulty()
+    {
+        if (state != State.Difficulty)
+            return;
+
+        audioKit.PlayClick();
+        ShowMainMenu();
+    }
+
+    /// <summary>
+    /// Sound and display settings. Reachable from the main menu and from the
+    /// pause card, so the mix can be fixed mid-run; the clock stays frozen
+    /// either way because the run is already paused when it opens.
+    /// </summary>
+    public void OpenOptions()
+    {
+        if (state != State.MainMenu && state != State.Paused)
+            return;
+
+        optionsReturn = state;
+        state = State.Options;
+        audioKit.PlayClick();
+        ui.ShowOptions();
+        SetCursor(true);
+    }
+
+    public void CloseOptions()
+    {
+        if (state != State.Options)
+            return;
+
+        audioKit.PlayClick();
+        state = optionsReturn;
+        if (state == State.Paused)
+            ui.ShowPause();
+        else
+            ShowMainMenu();
+    }
+
+    public void CollectSideQuestScroll()
+    {
+        sideQuestScrolls++;
+        audioKit.PlayClick();
+        if (sideQuestScrolls >= SideQuestTotal && !sideQuestPortalSpawned)
+        {
+            sideQuestPortalSpawned = true;
+            CampusWorld.SpawnPortal(new Vector3(0f, 0f, 3f));
+        }
+    }
+
+    public void StartSideQuestVideo()
+    {
+        if (sideQuestVideoPlaying)
+            return;
+        sideQuestVideoPlaying = true;
+        sideQuestVideoTimer = 0f;
+        Time.timeScale = 0f;
+        SetCursor(true);
+        ui.ShowSideQuestVideo();
+    }
+
+    private void StopSideQuestVideo()
+    {
+        sideQuestVideoPlaying = false;
+        Time.timeScale = 1f;
+        ui.HideSideQuestVideo();
+        ui.ShowSideQuestPlayAgain();
+    }
+
+    private bool TryCollectNearbyScroll()
+    {
+        foreach (var s in FindObjectsOfType<SideQuestScroll>())
+        {
+            if (s.collected)
+                continue;
+            if (Vector3.Distance(player.transform.position, s.transform.position) <= 2.2f)
+            {
+                s.TryCollect();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void ResetSideQuest()
+    {
+        sideQuestScrolls = 0;
+        sideQuestPortalSpawned = false;
+        sideQuestVideoPlaying = false;
+        sideQuestVideoTimer = 0f;
+    }
     private void EndRun(bool victory)
     {
         // A win that already started with the graduation chime must not fire a
@@ -448,7 +655,7 @@ public sealed class QuestGame : MonoBehaviour
         }
         else
         {
-            audioKit.PlayWrong();
+            audioKit.PlayGameOver();
         }
         SetCursor(true);
         ui.ShowEnd(victory, score, solvedCount, stations.Count);
@@ -456,11 +663,22 @@ public sealed class QuestGame : MonoBehaviour
 
     private void ResetRun()
     {
-        timeLeft = MissionSeconds;
+        timeLeft = DifficultyKit.SecondsFor(difficulty);
         solvedCount = 0;
         score = 0;
         activeStation = null;
         audioKit.StopAnthem();
+        ResetSideQuest();
+        // Re-enable any scrolls/portal from a previous run.
+        foreach (var s in FindObjectsOfType<SideQuestScroll>())
+        {
+            s.collected = false;
+            s.gameObject.SetActive(true);
+        }
+        // Remove any portal from a previous run.
+        var portal = GameObject.Find("Side Quest Portal");
+        if (portal != null)
+            Object.Destroy(portal);
         for (int i = 0; i < stations.Count; i++)
         {
             stations[i].ResetStation();

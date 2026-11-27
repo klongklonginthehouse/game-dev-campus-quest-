@@ -167,8 +167,8 @@ public sealed class InstructorNpc : MonoBehaviour
         {
             asked = true;
             bubble.Show(displayName,
-                "Ready for the SNSU Campus Challenge? Five stations, seven minutes, and a wrong answer "
-                + "costs you ten seconds. Press E once more and the clock starts.");
+                "Ready for the SNSU Campus Challenge? Five stations, a clock that only runs once "
+                + "I say go, and a wrong answer costs you ten seconds. Press E once more to start.");
             return false;
         }
 

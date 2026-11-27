@@ -64,7 +64,26 @@ public sealed class CampusWorld
         TreesAndLamps(world.transform);
         FlagPole(world.transform, new Vector3(-7f, 0f, 9f));
 
+        Atmosphere();
         return new CampusWorld(new Vector3(0f, 0f, -25f));
+    }
+
+    /// <summary>
+    /// Distance haze. Without it the fence, the far buildings and the gate all sit
+    /// at the same apparent depth and the campus looks like a flat diorama; a
+    /// light blue fog matching the sky pushes the far quadrants back and makes the
+    /// plaza read as an outdoor space. Linear, because exponential fog on a 100 m
+    /// campus either does nothing up close or swallows the gate.
+    /// </summary>
+    private static void Atmosphere()
+    {
+        RenderSettings.fog = true;
+        RenderSettings.fogMode = FogMode.Linear;
+        RenderSettings.fogColor = new Color(0.76f, 0.85f, 0.94f);
+        // The campus spans roughly 60 m from the plaza to the far fence, so the
+        // ramp has to start inside that or nothing is ever hazed.
+        RenderSettings.fogStartDistance = 55f;
+        RenderSettings.fogEndDistance = 175f;
     }
 
     private static void Building(Transform parent, string name, Vector3 origin, Color accent)
@@ -90,6 +109,20 @@ public sealed class CampusWorld
         // the sign 180 degrees to put that face toward the player at the door.
         Sign(name.ToUpperInvariant() + " quest", origin + new Vector3(0f, 3.6f, 4.7f),
             root.transform, 0.075f, accent, new Vector3(0f, 180f, 0f));
+
+        // Hidden side quest: a paper note tucked on the back wall, in the shadow
+        // of the building. Not listed anywhere in HOW TO PLAY.
+        var note = Primitive(PrimitiveType.Cube, name + " Hidden Note",
+            origin + new Vector3(0f, 1.35f, -4.35f),
+            new Vector3(0.55f, 0.75f, 0.06f), new Color(0.92f, 0.88f, 0.78f),
+            root.transform, true);
+        if (note != null)
+        {
+            var col = note.GetComponent<Collider>();
+            if (col != null)
+                col.isTrigger = true;
+            note.AddComponent<SideQuestScroll>();
+        }
     }
 
     // ------------------------------------------------------------------
@@ -485,12 +518,96 @@ public sealed class CampusWorld
     {
         var root = new GameObject("Central Fountain");
         root.transform.SetParent(parent);
-        Primitive(PrimitiveType.Cylinder, "Basin", new Vector3(0f, 0.3f, 6f),
-            new Vector3(4f, 0.3f, 4f), new Color(0.70f, 0.70f, 0.72f), root.transform);
-        Primitive(PrimitiveType.Cylinder, "Water", new Vector3(0f, 0.61f, 6f),
-            new Vector3(3.3f, 0.02f, 3.3f), new Color(0.30f, 0.66f, 0.86f), root.transform, false);
-        Primitive(PrimitiveType.Cylinder, "Pillar", new Vector3(0f, 1.1f, 6f),
-            new Vector3(0.5f, 0.8f, 0.5f), new Color(0.74f, 0.74f, 0.76f), root.transform, false);
+        root.transform.position = new Vector3(0f, 0f, 6f);
+
+        var stone = new Color(0.77f, 0.76f, 0.73f);
+        var stoneDark = new Color(0.60f, 0.59f, 0.57f);
+        var stoneLight = new Color(0.86f, 0.85f, 0.82f);
+        var water = new Color(0.30f, 0.68f, 0.88f);
+        var foam = new Color(0.76f, 0.92f, 0.97f);
+
+        // Two shallow steps so the basin reads as built rather than dropped on
+        // the pavement. They keep colliders: without them the player's feet sink
+        // into the stone instead of stepping up.
+        // The whole fountain is sized off a 4.2 m lower step on purpose: the main
+        // walk is 6 m wide, so this leaves roughly 0.9 m of clear pavement on each
+        // side. Anything wider walls the walk off and forces players onto grass.
+        Primitive(PrimitiveType.Cylinder, "Step Lower", root.transform.position
+            + new Vector3(0f, 0.07f, 0f), new Vector3(4.2f, 0.07f, 4.2f), stoneDark, root.transform);
+        Primitive(PrimitiveType.Cylinder, "Step Upper", root.transform.position
+            + new Vector3(0f, 0.19f, 0f), new Vector3(3.8f, 0.05f, 3.8f), stone, root.transform);
+
+        // The basin has to be hollow. A primitive cylinder is a solid disc, so a
+        // stone cylinder wide enough to be the wall also lids over the water
+        // inside it, which is exactly why the basin read as an empty stone dish
+        // with no water in it. Wall, rim, bowl lip and splash rings are built as
+        // rings of box segments instead, leaving the water surface exposed.
+        Ring("Basin Wall", root.transform, 0.47f, 1.75f, 0.14f, 0.46f, 36, stone);
+        Ring("Basin Rim", root.transform, 0.72f, 1.82f, 0.20f, 0.07f, 36, stoneLight);
+        Part(PrimitiveType.Cylinder, "Basin Floor", root.transform, new Vector3(0f, 0.64f, 0f),
+            new Vector3(3.5f, 0.02f, 3.5f), stoneDark);
+        Part(PrimitiveType.Cylinder, "Basin Water", root.transform, new Vector3(0f, 0.67f, 0f),
+            new Vector3(3.34f, 0.02f, 3.34f), water);
+
+        // One invisible solid cylinder keeps the player out of the water. It is a
+        // collider with the renderer removed, so it blocks bodies without putting
+        // a lid back over the basin. Its diameter matches the outer face of the
+        // wall, so the player stops at the stone instead of sinking into it.
+        RingCollider(root.transform, 3.64f, 0.9f, 0.45f);
+
+        // Pedestal: base, shaft, collar. Three stacked cylinders of shrinking
+        // diameter under one bright collar is the cheapest way to get the taper
+        // a single primitive cylinder cannot do.
+        Part(PrimitiveType.Cylinder, "Pedestal Base", root.transform, new Vector3(0f, 0.71f, 0f),
+            new Vector3(1.6f, 0.05f, 1.6f), stoneLight);
+        Part(PrimitiveType.Cylinder, "Pedestal Shaft", root.transform, new Vector3(0f, 0.91f, 0f),
+            new Vector3(0.95f, 0.15f, 0.95f), stone);
+        Part(PrimitiveType.Cylinder, "Pedestal Collar", root.transform, new Vector3(0f, 1.10f, 0f),
+            new Vector3(1.25f, 0.04f, 1.25f), stoneLight);
+
+        // Upper bowl: underside, water, lip ring, then the nozzle the jet leaves.
+        Part(PrimitiveType.Cylinder, "Bowl Underside", root.transform, new Vector3(0f, 1.20f, 0f),
+            new Vector3(2.2f, 0.06f, 2.2f), stoneDark);
+        Part(PrimitiveType.Cylinder, "Bowl Water", root.transform, new Vector3(0f, 1.27f, 0f),
+            new Vector3(2.15f, 0.02f, 2.15f), water);
+        Ring("Bowl Rim", root.transform, 1.29f, 1.20f, 0.12f, 0.06f, 28, stoneLight);
+        Part(PrimitiveType.Cylinder, "Nozzle", root.transform, new Vector3(0f, 1.38f, 0f),
+            new Vector3(0.30f, 0.08f, 0.30f), stoneLight);
+        Part(PrimitiveType.Cylinder, "Jet", root.transform, new Vector3(0f, 1.53f, 0f),
+            new Vector3(0.10f, 0.07f, 0.10f), foam);
+        Part(PrimitiveType.Sphere, "Jet Crown", root.transform, new Vector3(0f, 1.66f, 0f),
+            new Vector3(0.20f, 0.20f, 0.20f), foam);
+
+        // Falling water: ten thin panels hanging off the bowl rim down to the
+        // basin. Each is a flat box facing outward, so from any angle you see a
+        // sheet instead of a gap. Cheaper and steadier than a transparent mesh,
+        // and it does not need a shader the build might not have.
+        const int Curtains = 10;
+        const float CurtainRadius = 1.19f;
+        const float CurtainTop = 1.28f;
+        const float CurtainBottom = 0.67f;
+        float span = CurtainTop - CurtainBottom;
+
+        for (int i = 0; i < Curtains; i++)
+        {
+            float angle = i * Mathf.PI * 2f / Curtains;
+            var local = new Vector3(Mathf.Cos(angle) * CurtainRadius,
+                (CurtainTop + CurtainBottom) * 0.5f,
+                Mathf.Sin(angle) * CurtainRadius);
+            Part(PrimitiveType.Cube, "Water Curtain " + i, root.transform, local,
+                new Vector3(0.05f, span, 0.25f), foam, new Vector3(0f, -angle * Mathf.Rad2Deg, 0f));
+        }
+
+        // Splash where the curtains hit the surface. Rings, not discs, so the
+        // water they sit on stays visible through the middle of each one.
+        Ring("Splash Ring Near", root.transform, 0.688f, 1.28f, 0.07f, 0.02f, 30, foam);
+        Ring("Splash Ring Far", root.transform, 0.684f, 1.10f, 0.05f, 0.02f, 26,
+            new Color(0.52f, 0.80f, 0.93f));
+        Ring("Splash Collar", root.transform, 0.69f, 0.88f, 0.10f, 0.03f, 24, foam);
+
+        // Animation only. The geometry above is static, so this component just
+        // finds the water parts by name and moves them.
+        root.AddComponent<FountainWater>();
     }
 
     private static void Gate(Transform parent, Vector3 origin)
@@ -1038,6 +1155,54 @@ public sealed class CampusWorld
         return go;
     }
 
+    /// <summary>
+    /// A hollow ring of box segments, built around a circle of <paramref name="radius"/>
+    /// at local height <paramref name="centerY"/>. Unity has no ring primitive and a
+    /// cylinder is a solid disc, so anything that has to be open in the middle —
+    /// basin walls, rims, splash ripples — is assembled from short segments here.
+    /// The segments overlap slightly so the joints do not show as gaps.
+    /// </summary>
+    private static GameObject Ring(string name, Transform parent, float centerY,
+        float radius, float thickness, float height, int segments, Color color)
+    {
+        var root = new GameObject(name);
+        root.transform.SetParent(parent, false);
+        root.transform.localPosition = new Vector3(0f, centerY, 0f);
+
+        float arc = 2f * Mathf.PI * radius / segments * 1.18f;
+
+        for (int i = 0; i < segments; i++)
+        {
+            float angle = i * 2f * Mathf.PI / segments;
+            var local = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius);
+
+            // The box is laid tangentially, so its long axis follows the curve and
+            // its thin axis points at the centre of the ring.
+            Part(PrimitiveType.Cube, name + " " + i, root.transform, local,
+                new Vector3(thickness, height, arc), color,
+                new Vector3(0f, -angle * Mathf.Rad2Deg, 0f));
+        }
+
+        return root;
+    }
+
+    /// <summary>
+    /// Invisible cylinder used purely as collision. The renderer is destroyed so it
+    /// blocks the player without hiding whatever is inside it.
+    /// </summary>
+    private static void RingCollider(Transform parent, float diameter, float height, float centerY)
+    {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        go.name = "Fountain Barrier";
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = new Vector3(0f, centerY, 0f);
+        go.transform.localScale = new Vector3(diameter, height * 0.5f, diameter);
+
+        var renderer = go.GetComponent<Renderer>();
+        if (renderer != null)
+            Object.Destroy(renderer);
+    }
+
     private static Material MakeMaterial(Color color)
     {
         var shader = Shader.Find("Universal Render Pipeline/Lit");
@@ -1085,5 +1250,51 @@ public sealed class CampusWorld
         mesh.anchor = TextAnchor.MiddleCenter;
         mesh.alignment = TextAlignment.Center;
         mesh.color = color;
+    }
+
+    /// <summary>
+    /// Spawns the violet side-quest portal at the given world position. Called
+    /// once, after all four hidden notes have been collected.
+    /// </summary>
+    public static void SpawnPortal(Vector3 position)
+    {
+        var root = new GameObject("Side Quest Portal");
+        root.transform.position = position;
+
+        var violet = new Color(0.62f, 0.22f, 0.92f);
+        var body = Primitive(PrimitiveType.Cylinder, "Portal Body",
+            position + new Vector3(0f, 1.4f, 0f),
+            new Vector3(2.4f, 2.6f, 2.4f), violet, root.transform, false);
+        if (body != null)
+        {
+            var r = body.GetComponent<Renderer>();
+            if (r != null && r.sharedMaterial != null)
+            {
+                r.sharedMaterial.EnableKeyword("_EMISSION");
+                r.sharedMaterial.SetColor("_EmissionColor", violet * 2f);
+            }
+        }
+
+        var ringGo = Primitive(PrimitiveType.Cylinder, "Ring",
+            position + new Vector3(0f, 1.4f, 0f),
+            new Vector3(3.0f, 0.12f, 3.0f), new Color(0.85f, 0.55f, 1f), root.transform, false);
+        if (ringGo != null)
+            ringGo.name = "Ring";
+
+        var lightGo = new GameObject("Portal Light");
+        lightGo.transform.SetParent(root.transform);
+        lightGo.transform.position = position + new Vector3(0f, 1.4f, 0f);
+        var light = lightGo.AddComponent<Light>();
+        light.type = LightType.Point;
+        light.color = new Color(0.62f, 0.22f, 0.92f);
+        light.intensity = 5f;
+        light.range = 14f;
+
+        var trigger = root.AddComponent<SphereCollider>();
+        trigger.isTrigger = true;
+        trigger.radius = 2.2f;
+        trigger.center = new Vector3(0f, 1.4f, 0f);
+
+        root.AddComponent<PortalEffect>();
     }
 }

@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
+using UnityEngine.Video;
 
 /// <summary>
 /// Screen stack for menu, instructions, HUD, challenges, pause and endings.
@@ -16,13 +17,21 @@ public sealed class GameUI : MonoBehaviour
     private static readonly Color TextColor = new Color(0.94f, 0.95f, 0.97f, 1f);
     private static readonly Color GoldColor = new Color(1f, 0.86f, 0.38f, 1f);
 
+    // Brightness is a multiplier on the rendered image. 0.6 is dim enough to
+    // matter without hiding the campus; 1.4 lifts a dark monitor without
+    // washing the interface out, because the tint sits under every panel.
+    private const float MinBrightness = 0.6f;
+    private const float MaxBrightness = 1.4f;
+
     private QuestGame game;
     private AudioKit sfx;
     private Font font;
     private Canvas canvas;
 
     private GameObject mainPanel;
+    private GameObject difficultyPanel;
     private GameObject instructionsPanel;
+    private GameObject optionsPanel;
     private GameObject hudPanel;
     private GameObject challengePanel;
     private GameObject pausePanel;
@@ -31,6 +40,7 @@ public sealed class GameUI : MonoBehaviour
     private Text hudObjectives;
     private Text hudScore;
     private Text hudTimer;
+    private Text hudDifficulty;
     private Text promptText;
     private Text challengeTitle;
     private Text challengeSubject;
@@ -41,8 +51,23 @@ public sealed class GameUI : MonoBehaviour
     private Text endBody;
     private Button[] optionButtons = Array.Empty<Button>();
     private Button startButton;
+    private Button easyButton;
     private Button resumeButton;
-    private Slider musicSlider;
+    private Slider optionsMusicSlider;
+    private Slider brightnessSlider;
+
+    // Hidden side-quest video (Rick Roll, 17 s) + the pop-up that follows it.
+    private GameObject sideQuestVideoPanel;
+    private RawImage sideQuestVideoImage;
+    private VideoPlayer sideQuestVideoPlayer;
+    private RenderTexture sideQuestRenderTexture;
+    private GameObject sideQuestPlayAgainPanel;
+
+    // Full-screen tint that dims or lifts the whole 3D view. It is the first
+    // child of the canvas, so every panel draws over it and the brightness
+    // control never washes out the interface it lives in.
+    private Image brightnessOverlay;
+    private float brightness = 1f;
 
     private string lastHudKey = string.Empty;
 
@@ -77,12 +102,24 @@ public sealed class GameUI : MonoBehaviour
             eventHost.AddComponent<InputSystemUIInputModule>();
         }
 
+        // Built before any panel so it sits at index 0 and renders behind them.
+        // Fill() skips the Image when alpha is zero, so the component is added by
+        // hand and simply starts fully transparent.
+        var overlay = Fill("Brightness", canvas.transform, new Color(0f, 0f, 0f, 0f));
+        brightnessOverlay = overlay.gameObject.AddComponent<Image>();
+        brightnessOverlay.color = new Color(0f, 0f, 0f, 0f);
+        brightnessOverlay.raycastTarget = false;
+
         BuildMainMenu();
+        BuildDifficulty();
         BuildInstructions();
+        BuildOptions();
         BuildHud();
         BuildChallenge();
         BuildPause();
         BuildEnd();
+        BuildSideQuestVideo();
+        BuildSideQuestPlayAgain();
 
         HideAll();
     }
@@ -98,16 +135,56 @@ public sealed class GameUI : MonoBehaviour
             new Vector2(1200f, 90f), new Vector2(0f, 155f));
 
         startButton = ButtonArea("Start Quest", mainPanel.transform, "START QUEST",
-            new Vector2(0f, 10f), new Vector2(360f, 72f), ButtonColor, () => game.StartRun());
+            new Vector2(0f, 20f), new Vector2(360f, 72f), ButtonColor, () => game.OpenDifficulty());
+        ButtonArea("Options", mainPanel.transform, "OPTIONS",
+            new Vector2(0f, -68f), new Vector2(360f, 72f), new Color(0.20f, 0.34f, 0.46f, 1f),
+            () => game.OpenOptions());
         ButtonArea("How To Play", mainPanel.transform, "HOW TO PLAY",
-            new Vector2(0f, -80f), new Vector2(360f, 72f), new Color(0.22f, 0.30f, 0.42f, 1f),
+            new Vector2(0f, -156f), new Vector2(360f, 72f), new Color(0.22f, 0.30f, 0.42f, 1f),
             () => game.OpenInstructions());
         ButtonArea("Quit", mainPanel.transform, "QUIT GAME",
-            new Vector2(0f, -170f), new Vector2(360f, 72f), new Color(0.28f, 0.20f, 0.24f, 1f), QuitGame);
+            new Vector2(0f, -244f), new Vector2(360f, 72f), new Color(0.28f, 0.20f, 0.24f, 1f), QuitGame);
 
         TextArea("Credits", mainPanel.transform, "A 3D educational quest built in Unity 6.3",
             20, TextAnchor.MiddleCenter, new Color(0.65f, 0.70f, 0.78f, 1f),
             new Vector2(0.5f, 0f), new Vector2(900f, 50f), new Vector2(0f, 34f));
+    }
+
+    private void BuildDifficulty()
+    {
+        difficultyPanel = Fill("Difficulty", canvas.transform, PanelColor).gameObject;
+        TextArea("Title", difficultyPanel.transform, "CHOOSE YOUR DIFFICULTY", 58,
+            TextAnchor.MiddleCenter, GoldColor, new Vector2(0.5f, 0.5f), new Vector2(1100f, 100f),
+            new Vector2(0f, 290f), FontStyle.Bold);
+        TextArea("Subtitle", difficultyPanel.transform,
+            "The tier sets both the clock and the questions waiting at every station.",
+            26, TextAnchor.MiddleCenter, TextColor, new Vector2(0.5f, 0.5f),
+            new Vector2(1100f, 70f), new Vector2(0f, 210f));
+
+        // One button per tier, each carrying its own clock. The choice is made
+        // here and only here: the instructor's first E starts whatever was picked.
+        easyButton = ButtonArea("Easy", difficultyPanel.transform, "EASY\n8 MINUTES",
+            new Vector2(-340f, 60f), new Vector2(300f, 100f),
+            new Color(0.16f, 0.48f, 0.28f, 1f), () => game.StartRun(QuestDifficulty.Easy));
+        ButtonArea("Medium", difficultyPanel.transform, "MEDIUM\n6 MINUTES",
+            new Vector2(0f, 60f), new Vector2(300f, 100f),
+            new Color(0.52f, 0.42f, 0.14f, 1f), () => game.StartRun(QuestDifficulty.Medium));
+        ButtonArea("Hard", difficultyPanel.transform, "HARD\n4 MINUTES",
+            new Vector2(340f, 60f), new Vector2(300f, 100f),
+            new Color(0.46f, 0.18f, 0.18f, 1f), () => game.StartRun(QuestDifficulty.Hard));
+
+        TextArea("Easy Blurb", difficultyPanel.transform, "Warm-up questions", 19, TextAnchor.MiddleCenter,
+            new Color(0.70f, 0.86f, 0.74f, 1f), new Vector2(0.5f, 0.5f), new Vector2(300f, 40f),
+            new Vector2(-340f, -8f));
+        TextArea("Medium Blurb", difficultyPanel.transform, "Standard questions", 19, TextAnchor.MiddleCenter,
+            new Color(0.88f, 0.82f, 0.62f, 1f), new Vector2(0.5f, 0.5f), new Vector2(300f, 40f),
+            new Vector2(0f, -8f));
+        TextArea("Hard Blurb", difficultyPanel.transform, "Trick questions", 19, TextAnchor.MiddleCenter,
+            new Color(0.90f, 0.70f, 0.68f, 1f), new Vector2(0.5f, 0.5f), new Vector2(300f, 40f),
+            new Vector2(340f, -8f));
+
+        ButtonArea("Back", difficultyPanel.transform, "BACK", new Vector2(0f, -230f),
+            new Vector2(260f, 64f), ButtonColor, () => game.CloseDifficulty());
     }
 
     private void BuildInstructions()
@@ -120,15 +197,20 @@ public sealed class GameUI : MonoBehaviour
             "<b>MISSION</b>\n" +
             "Five glowing stations are placed around the campus: Library, Science Lab, History Hall,\n" +
             "Computer Lab and Eco Garden. Walk to a station and answer its question to unlock it.\n" +
-            "Clear all five, then ring the bell at the Graduation Gate to win.\n\n" +
+            "Clear all five, then walk through the Graduation Gate to graduate.\n\n" +
+            "<b>DIFFICULTY</b>\n" +
+            "EASY - warm-up questions and 8 minutes on the clock.\n" +
+            "MEDIUM - standard questions and 6 minutes on the clock.\n" +
+            "HARD - trick questions and 4 minutes on the clock.\n\n" +
             "<b>CONTROLS</b>\n" +
             "W A S D  -  Move        SHIFT  -  Sprint        SPACE  -  Jump\n" +
-            "MOUSE  -  Look around        E  -  Talk to a student / answer a station\n" +
-            "V  -  Toggle first / third person view        F  -  Anthem stance        ESC  -  Pause or close a challenge\n" +
-            "G  -  Play / stop Lupang Hinirang        MIDDLE MOUSE  -  Swing the camera to the character's front\n\n" +
+            "MOUSE  -  Look around        E  -  Talk to a student / enter a station\n" +
+            "1 2 3 4  -  Pick answer A B C D        V  -  Toggle first / third person view\n" +
+            "F  -  Anthem stance        ESC  -  Pause or close a challenge\n" +
+            "G  -  Play / stop Lupang Hinirang        MIDDLE MOUSE  -  Camera to the character's front\n\n" +
             "<b>SCORING</b>\n" +
             "Each correct answer is worth 100 points plus a time bonus. A wrong answer costs 10 seconds,\n" +
-            "and the clock keeps running while a question is open. You have seven minutes to finish.\n\n" +
+            "and the clock keeps running while a question is open.\n\n" +
             "<b>TIPS</b>\n" +
             "Three students patrol the paths: Ate Joy, Kuya Marco and Bea. They stop as you approach; press E twice for hints.\n" +
             "The gold beacons are visible from the main walk. Use the building signs as landmarks.\n" +
@@ -136,11 +218,69 @@ public sealed class GameUI : MonoBehaviour
             "Press G to play Lupang Hinirang; the campus loop mutes itself until the recording ends.\n" +
             "Pause any time with ESC if you need a breather.";
 
-        TextArea("Guide", instructionsPanel.transform, guide, 24, TextAnchor.UpperLeft,
-            TextColor, new Vector2(0.5f, 0.5f), new Vector2(1250f, 620f), new Vector2(0f, 10f));
+        // The guide is 26 lines and used to overflow its 620-tall box, so the
+        // last TIPS lines ran straight through the BACK button. Smaller type,
+        // tighter leading, and a box pinned from the top keeps the copy inside
+        // its own space; the button then has clear pavement underneath it.
+        var guideText = TextArea("Guide", instructionsPanel.transform, guide, 22, TextAnchor.UpperLeft,
+            TextColor, new Vector2(0.5f, 0.5f), new Vector2(1250f, 680f), new Vector2(0f, -90f));
+        guideText.lineSpacing = 0.94f;
 
-        ButtonArea("Back", instructionsPanel.transform, "BACK", new Vector2(0f, -350f),
-            new Vector2(260f, 64f), ButtonColor, () => game.CloseInstructions());
+        ButtonArea("Back", instructionsPanel.transform, "BACK", new Vector2(0f, -455f),
+            new Vector2(260f, 62f), ButtonColor, () => game.CloseInstructions());
+    }
+
+    /// <summary>
+    /// Sound and display settings, reachable from the main menu and from the
+    /// pause card. One screen for both, so the mix is set the same way whether
+    /// the player is between runs or mid-quest.
+    /// </summary>
+    private void BuildOptions()
+    {
+        optionsPanel = Fill("Options", canvas.transform, PanelColor).gameObject;
+        TextArea("Title", optionsPanel.transform, "OPTIONS", 58, TextAnchor.MiddleCenter,
+            GoldColor, new Vector2(0.5f, 0.5f), new Vector2(900f, 100f), new Vector2(0f, 250f),
+            FontStyle.Bold);
+        TextArea("Subtitle", optionsPanel.transform,
+            "Sound and display. Both apply immediately, in the menu and during a run.",
+            24, TextAnchor.MiddleCenter, TextColor, new Vector2(0.5f, 0.5f),
+            new Vector2(1000f, 60f), new Vector2(0f, 175f));
+
+        TextArea("MusicLabel", optionsPanel.transform, "MUSIC VOLUME", 22, TextAnchor.MiddleCenter,
+            TextColor, new Vector2(0.5f, 0.5f), new Vector2(420f, 30f), new Vector2(0f, 90f),
+            FontStyle.Bold);
+        optionsMusicSlider = SliderArea("MusicVolume", optionsPanel.transform, new Vector2(0f, 52f),
+            new Vector2(420f, 26f), sfx != null ? sfx.MusicVolume : AudioKit.DefaultMusicVolume,
+            new UnityEngine.Events.UnityAction<float>((v) => sfx.SetMusicVolume(v)));
+
+        TextArea("BrightnessLabel", optionsPanel.transform, "BRIGHTNESS", 22, TextAnchor.MiddleCenter,
+            TextColor, new Vector2(0.5f, 0.5f), new Vector2(420f, 30f), new Vector2(0f, -8f),
+            FontStyle.Bold);
+        brightnessSlider = SliderArea("Brightness", optionsPanel.transform, new Vector2(0f, -46f),
+            new Vector2(420f, 26f), Mathf.InverseLerp(MinBrightness, MaxBrightness, brightness),
+            new UnityEngine.Events.UnityAction<float>(
+                (v) => ApplyBrightness(Mathf.Lerp(MinBrightness, MaxBrightness, v))));
+
+        ButtonArea("Back", optionsPanel.transform, "BACK", new Vector2(0f, -175f),
+            new Vector2(260f, 64f), ButtonColor, () => game.CloseOptions());
+    }
+
+    /// <summary>
+    /// One overlay does both jobs: below 1 the tint goes black and dims the scene,
+    /// above 1 it goes white and lifts it. The 3D view is the only thing it
+    /// covers, because the overlay is the canvas's first child and every panel
+    /// draws over it, so the interface stays readable at either extreme.
+    /// </summary>
+    public void ApplyBrightness(float value)
+    {
+        brightness = Mathf.Clamp(value, MinBrightness, MaxBrightness);
+
+        if (brightnessOverlay == null)
+            return;
+
+        brightnessOverlay.color = brightness < 1f
+            ? new Color(0f, 0f, 0f, (1f - brightness) * 0.85f)
+            : new Color(1f, 1f, 1f, (brightness - 1f) * 0.55f);
     }
 
     private void BuildHud()
@@ -158,6 +298,12 @@ public sealed class GameUI : MonoBehaviour
 
         hudTimer = TextArea("Timer", hudPanel.transform, "TIME 07:00", 30, TextAnchor.MiddleRight,
             TextColor, new Vector2(1f, 1f), new Vector2(360f, 60f), new Vector2(-35f, -112f),
+            FontStyle.Bold, new Vector2(1f, 1f));
+
+        // The tier stays on screen for the whole run: the clock alone does not
+        // tell a player why the questions are the way they are.
+        hudDifficulty = TextArea("Difficulty", hudPanel.transform, "MEDIUM", 22, TextAnchor.MiddleRight,
+            GoldColor, new Vector2(1f, 1f), new Vector2(360f, 44f), new Vector2(-35f, -166f),
             FontStyle.Bold, new Vector2(1f, 1f));
 
         ImageArea("Crosshair H", hudPanel.transform, Color.white, new Vector2(0.5f, 0.5f),
@@ -220,22 +366,18 @@ public sealed class GameUI : MonoBehaviour
         TextArea("Title", pausePanel.transform, "PAUSED", 52, TextAnchor.MiddleCenter,
             GoldColor, new Vector2(0.5f, 0.5f), new Vector2(520f, 90f), new Vector2(0f, 170f), FontStyle.Bold);
 
+        // Same three actions as the main menu, plus resume: the pause card is a
+        // menu, so OPTIONS sits where it sits out there. Volume and brightness
+        // are no longer duplicated inline - the options screen owns them.
         resumeButton = ButtonArea("Resume", pausePanel.transform, "RESUME", new Vector2(0f, 105f),
             new Vector2(340f, 54f), ButtonColor, () => game.Resume());
-        ButtonArea("Instructions", pausePanel.transform, "HOW TO PLAY", new Vector2(0f, 38f),
+        ButtonArea("Options", pausePanel.transform, "OPTIONS", new Vector2(0f, 38f),
+            new Vector2(340f, 54f), new Color(0.24f, 0.34f, 0.46f, 1f), () => game.OpenOptions());
+        ButtonArea("Instructions", pausePanel.transform, "HOW TO PLAY", new Vector2(0f, -29f),
             new Vector2(340f, 54f), new Color(0.22f, 0.30f, 0.42f, 1f), () => game.OpenInstructions());
-
-        TextArea("MusicVolumeLabel", pausePanel.transform, "MUSIC VOLUME", 20,
-            TextAnchor.MiddleCenter, TextColor, new Vector2(0.5f, 0.5f),
-            new Vector2(340f, 26f), new Vector2(0f, -14f), FontStyle.Bold);
-
-        musicSlider = SliderArea("MusicVolume", pausePanel.transform, new Vector2(0f, -44f),
-            new Vector2(300f, 24f), AudioKit.DefaultMusicVolume,
-            new UnityEngine.Events.UnityAction<float>((v) => sfx.SetMusicVolume(v)));
-
-        ButtonArea("Restart", pausePanel.transform, "RESTART QUEST", new Vector2(0f, -98f),
+        ButtonArea("Restart", pausePanel.transform, "RESTART QUEST", new Vector2(0f, -96f),
             new Vector2(340f, 54f), new Color(0.24f, 0.36f, 0.30f, 1f), () => game.Restart());
-        ButtonArea("Menu", pausePanel.transform, "MAIN MENU", new Vector2(0f, -165f),
+        ButtonArea("Menu", pausePanel.transform, "MAIN MENU", new Vector2(0f, -163f),
             new Vector2(340f, 54f), new Color(0.32f, 0.22f, 0.26f, 1f), () => game.ShowMainMenu());
     }
 
@@ -253,6 +395,55 @@ public sealed class GameUI : MonoBehaviour
             new Vector2(330f, 68f), new Color(0.28f, 0.22f, 0.28f, 1f), () => game.ShowMainMenu());
     }
 
+    private void BuildSideQuestVideo()
+    {
+        // The backdrop is an Image; the video surface is a child RawImage.
+        // One GameObject cannot hold two Graphic components, so they stay split.
+        sideQuestVideoPanel = Fill("SideQuestVideo", canvas.transform, Color.black).gameObject;
+
+        sideQuestRenderTexture = new RenderTexture(1280, 720, 0);
+        sideQuestRenderTexture.Create();
+
+        var surface = new GameObject("Video Surface", typeof(RectTransform));
+        surface.transform.SetParent(sideQuestVideoPanel.transform, false);
+        var rect = (RectTransform)surface.transform;
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+
+        var rt = surface.AddComponent<RawImage>();
+        rt.texture = sideQuestRenderTexture;
+        rt.color = Color.white;
+        sideQuestVideoImage = rt;
+
+        sideQuestVideoPlayer = sideQuestVideoPanel.AddComponent<VideoPlayer>();
+        sideQuestVideoPlayer.playOnAwake = false;
+        sideQuestVideoPlayer.renderMode = VideoRenderMode.RenderTexture;
+        sideQuestVideoPlayer.targetTexture = sideQuestRenderTexture;
+        sideQuestVideoPlayer.audioOutputMode = VideoAudioOutputMode.AudioSource;
+        var audioSource = sideQuestVideoPanel.AddComponent<AudioSource>();
+        sideQuestVideoPlayer.SetTargetAudioSource(0, audioSource);
+        sideQuestVideoPlayer.url = "file://" + System.IO.Path.Combine(Application.streamingAssetsPath, "RickRoll.mp4").Replace('\\', '/');
+    }
+
+    private void BuildSideQuestPlayAgain()
+    {
+        sideQuestPlayAgainPanel = CenterCard("SideQuestPlayAgain", 620f, 420f);
+        TextArea("Title", sideQuestPlayAgainPanel.transform, "SIDE QUEST COMPLETE", 46,
+            TextAnchor.MiddleCenter, GoldColor, new Vector2(0.5f, 0.5f),
+            new Vector2(560f, 80f), new Vector2(0f, 120f), FontStyle.Bold);
+        TextArea("Body", sideQuestPlayAgainPanel.transform,
+            "You found all four hidden notes.\nRick would be proud.", 24,
+            TextAnchor.MiddleCenter, TextColor, new Vector2(0.5f, 0.5f),
+            new Vector2(560f, 120f), new Vector2(0f, 20f));
+        ButtonArea("Again", sideQuestPlayAgainPanel.transform, "PLAY AGAIN", new Vector2(0f, -90f),
+            new Vector2(300f, 60f), ButtonColor, () => game.Restart());
+        ButtonArea("Menu", sideQuestPlayAgainPanel.transform, "MAIN MENU", new Vector2(0f, -165f),
+            new Vector2(300f, 60f), new Color(0.28f, 0.22f, 0.28f, 1f),
+            () => game.ShowMainMenu());
+    }
+
     private GameObject CenterCard(string name, float width, float height)
     {
         var card = CenterArea(name, canvas.transform, new Vector2(width, height));
@@ -267,11 +458,15 @@ public sealed class GameUI : MonoBehaviour
     public void HideAll()
     {
         mainPanel.SetActive(false);
+        difficultyPanel.SetActive(false);
         instructionsPanel.SetActive(false);
+        optionsPanel.SetActive(false);
         hudPanel.SetActive(false);
         challengePanel.SetActive(false);
         pausePanel.SetActive(false);
         endPanel.SetActive(false);
+        sideQuestVideoPanel.SetActive(false);
+        sideQuestPlayAgainPanel.SetActive(false);
     }
 
     public void ShowMainMenu()
@@ -279,6 +474,13 @@ public sealed class GameUI : MonoBehaviour
         HideAll();
         mainPanel.SetActive(true);
         Focus(startButton);
+    }
+
+    public void ShowDifficulty()
+    {
+        HideAll();
+        difficultyPanel.SetActive(true);
+        Focus(easyButton);
     }
 
     public void ShowInstructions()
@@ -344,11 +546,35 @@ public sealed class GameUI : MonoBehaviour
         hudPanel.SetActive(true);
     }
 
+    public void ShowOptions()
+    {
+        HideAll();
+        optionsPanel.SetActive(true);
+
+        // The sliders are the truth for the player, so they are re-seeded from
+        // the live values each time the screen opens: the settings outlive the
+        // screen, and it has to show them when it returns.
+        if (optionsMusicSlider != null && sfx != null)
+            optionsMusicSlider.SetValueWithoutNotify(sfx.MusicVolume);
+        if (brightnessSlider != null)
+            brightnessSlider.SetValueWithoutNotify(
+                Mathf.InverseLerp(MinBrightness, MaxBrightness, brightness));
+
+        Focus(optionsPanel.transform.Find("Back")?.GetComponent<Button>());
+    }
+
+    /// <summary>
+    /// The pause card is reached from the options and HOW TO PLAY screens too,
+    /// so it clears every other panel first. Those screens are built after the
+    /// pause card and would otherwise sit on top of it, leaving BACK looking
+    /// like it did nothing.
+    /// </summary>
     public void ShowPause()
     {
+        HideAll();
         hudPanel.SetActive(true);
         pausePanel.SetActive(true);
-        challengePanel.SetActive(false);
+
         Focus(resumeButton);
     }
 
@@ -357,14 +583,40 @@ public sealed class GameUI : MonoBehaviour
         pausePanel.SetActive(false);
     }
 
+    public void ShowSideQuestVideo()
+    {
+        HideAll();
+        sideQuestVideoPanel.SetActive(true);
+        if (sideQuestVideoPlayer != null)
+        {
+            sideQuestVideoPlayer.Stop();
+            sideQuestVideoPlayer.Play();
+        }
+    }
+
+    public void HideSideQuestVideo()
+    {
+        if (sideQuestVideoPlayer != null)
+            sideQuestVideoPlayer.Stop();
+        sideQuestVideoPanel.SetActive(false);
+    }
+
+    public void ShowSideQuestPlayAgain()
+    {
+        HideAll();
+        sideQuestPlayAgainPanel.SetActive(true);
+    }
+
     public void ShowEnd(bool victory, int score, int solved, int total)
     {
         HideAll();
         endTitle.text = victory ? "QUEST COMPLETE" : "TIME'S UP";
         endTitle.color = victory ? GoldColor : new Color(1f, 0.55f, 0.50f, 1f);
-        endBody.text = victory
-            ? "You cleared all " + total + " challenges and reached the Graduation Gate.\n\nFinal score: " + score
-            : "You solved " + solved + " of " + total + " challenges before the bell.\n\nFinal score: " + score;
+        endBody.text = (victory
+            ? "You cleared all " + total + " challenges and reached the Graduation Gate."
+            : "You solved " + solved + " of " + total + " challenges before the bell.")
+            + "\n\nDifficulty: " + game.DifficultyLabel
+            + "\nFinal score: " + score;
         endPanel.SetActive(true);
         Focus(endPanel.transform.Find("Again")?.GetComponent<Button>());
     }
@@ -401,6 +653,7 @@ public sealed class GameUI : MonoBehaviour
         hudScore.text = "SCORE  " + game.Score;
         hudTimer.text = "TIME  --:--";
         hudTimer.color = TextColor;
+        SetDifficultyLabel();
         promptText.text = prompt;
     }
 
@@ -408,10 +661,20 @@ public sealed class GameUI : MonoBehaviour
     {
         hudObjectives.text = "CHALLENGES  " + solved + " / " + total;
         hudScore.text = "SCORE  " + score;
+        SetDifficultyLabel();
         if (seconds.HasValue)
             UpdateHudTimer(seconds.Value);
         if (prompt != null)
             promptText.text = prompt;
+    }
+
+    private void SetDifficultyLabel()
+    {
+        if (hudDifficulty == null)
+            return;
+
+        hudDifficulty.text = game.DifficultyLabel;
+        hudDifficulty.color = DifficultyKit.ColorFor(game.Difficulty);
     }
 
     /// <summary>Refreshes the mission clock on both the HUD and the open challenge card.</summary>

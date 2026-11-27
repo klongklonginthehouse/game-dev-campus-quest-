@@ -47,6 +47,11 @@ public sealed class FirstPersonPlayer : MonoBehaviour
     private GraduationGown gown;
     private float walkPhase;
     private float graduationPhase;
+    // Footfall tracking: the stride is loudest where the legs pass each other, so
+    // the cycle triggers on each zero crossing of the leg swing rather than on a
+    // timer that drifts out of sync when speed changes.
+    private float lastStrideSin;
+    private int strideSide;
     private bool thirdPerson;
     private bool frontView;
     private float yaw;
@@ -137,7 +142,10 @@ public sealed class FirstPersonPlayer : MonoBehaviour
             rig.Root.localPosition = Vector3.zero;
         }
 
-        SnapCamera();
+        // Play Again has to come back to a fresh run's view, not leave the player
+        // in the toga's third-person front view: reset the mode, which also drops
+        // the front-view half turn and hides the avatar again.
+        SetThirdPerson(false);
     }
 
     private void Update()
@@ -411,5 +419,32 @@ public sealed class FirstPersonPlayer : MonoBehaviour
         // Small vertical bob on the whole rig, twice per stride.
         float bob = Mathf.Abs(Mathf.Sin(walkPhase)) * 0.045f * amplitude;
         rig.Root.localPosition = new Vector3(0f, bob, 0f);
+
+        PlayFootsteps(amplitude);
+    }
+
+    /// <summary>
+    /// A step lands every time the swinging legs pass each other, which is where
+    /// the sine crosses zero. Alternating the sample side keeps consecutive
+    /// footfalls from sounding identical, and scaling by speed means a sprint is
+    /// both faster and heavier than a walk.
+    /// </summary>
+    private void PlayFootsteps(float amplitude)
+    {
+        if (game == null || amplitude < 0.12f)
+        {
+            lastStrideSin = Mathf.Sin(walkPhase);
+            return;
+        }
+
+        float current = Mathf.Sin(walkPhase);
+        bool crossed = (lastStrideSin <= 0f && current > 0f) || (lastStrideSin >= 0f && current < 0f);
+        lastStrideSin = current;
+
+        if (!crossed)
+            return;
+
+        strideSide++;
+        game.Audio?.PlayFootstep(strideSide, Mathf.Lerp(0.10f, 0.20f, amplitude));
     }
 }
