@@ -421,9 +421,9 @@ public sealed class GameUI : MonoBehaviour
         sideQuestVideoPlayer.playOnAwake = false;
         sideQuestVideoPlayer.renderMode = VideoRenderMode.RenderTexture;
         sideQuestVideoPlayer.targetTexture = sideQuestRenderTexture;
-        sideQuestVideoPlayer.audioOutputMode = VideoAudioOutputMode.AudioSource;
-        var audioSource = sideQuestVideoPanel.AddComponent<AudioSource>();
-        sideQuestVideoPlayer.SetTargetAudioSource(0, audioSource);
+        // The clip's audio track is what trips Windows Media Foundation
+        // (0xc00d36e6 "attribute not found"). Play video-only to be safe.
+        sideQuestVideoPlayer.audioOutputMode = VideoAudioOutputMode.None;
         sideQuestVideoPlayer.url = "file://" + System.IO.Path.Combine(Application.streamingAssetsPath, "RickRoll.mp4").Replace('\\', '/');
     }
 

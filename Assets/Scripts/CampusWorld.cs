@@ -41,6 +41,11 @@ public sealed class CampusWorld
         Primitive(PrimitiveType.Plane, "Ground", new Vector3(0f, 0f, 0f),
             new Vector3(9f, 1f, 9f), Grass, world.transform);
 
+        var groundObject = world.transform.Find("Ground");
+        var lawn = GrassGround.LawnMaterial();
+        if (groundObject != null && lawn != null)
+            groundObject.GetComponent<Renderer>().sharedMaterial = lawn;
+
         Primitive(PrimitiveType.Cube, "Main Walk", new Vector3(0f, 0.02f, 0f),
             new Vector3(6f, 0.04f, 52f), Path, world.transform, false);
         Primitive(PrimitiveType.Cube, "Cross Walk", new Vector3(0f, 0.025f, 4f),
@@ -64,6 +69,8 @@ public sealed class CampusWorld
         TreesAndLamps(world.transform);
         FlagPole(world.transform, new Vector3(-7f, 0f, 9f));
 
+        GrassGround.ScatterTufts(world.transform);
+
         Atmosphere();
         return new CampusWorld(new Vector3(0f, 0f, -25f));
     }
@@ -77,6 +84,29 @@ public sealed class CampusWorld
     /// </summary>
     private static void Atmosphere()
     {
+        // Ambient lighting is the half of the exposure that shadows sit in. With the
+        // stock skybox probe the lawn's shadowed half went near-black, so the ground
+        // read as dark patches rather than grass in shade. Trilight gives a bright sky
+        // term (up-facing surfaces: the ground), a neutral equator and a warm ground
+        // bounce, which lifts shadows without washing out the sun.
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+        RenderSettings.ambientSkyColor = new Color(0.74f, 0.82f, 0.90f);
+        RenderSettings.ambientEquatorColor = new Color(0.70f, 0.74f, 0.72f);
+        RenderSettings.ambientGroundColor = new Color(0.54f, 0.58f, 0.46f);
+        RenderSettings.ambientIntensity = 1.15f;
+
+        // Keep the sun's shadows readable but no longer bone-deep; grass in shade keeps
+        // its colour instead of dropping to a dark silhouette.
+        var lights = Object.FindObjectsByType<Light>(FindObjectsSortMode.None);
+        foreach (var l in lights)
+        {
+            if (l == null || l.type != LightType.Directional)
+                continue;
+            l.shadowStrength = 0.68f;
+            l.shadowBias = 0.05f;
+            l.shadowNormalBias = 0.4f;
+        }
+
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Linear;
         RenderSettings.fogColor = new Color(0.76f, 0.85f, 0.94f);
@@ -304,6 +334,16 @@ public sealed class CampusWorld
     private static Material gardenBloom;
     private static Material gardenSeed;
 
+    // Crop materials added with the leaf-rosette plants. The five above are left
+    // alone because the sunflower still uses them.
+    private static Material gardenLettuce;
+    private static Material gardenLettuceHeart;
+    private static Material gardenCabbage;
+    private static Material gardenCropLeaf;
+    private static Material gardenFruitGreen;
+    private static Material gardenStake;
+    private static Material gardenMound;
+
     private static void GardenMaterials()
     {
         if (gardenLeaf != null)
@@ -317,6 +357,18 @@ public sealed class CampusWorld
         gardenFruit = MakeMaterial(new Color(0.80f, 0.15f, 0.11f));
         gardenBloom = MakeMaterial(new Color(0.97f, 0.80f, 0.20f));
         gardenSeed = MakeMaterial(new Color(0.31f, 0.19f, 0.10f));
+
+        gardenLettuce = Tint(ProceduralTexture.FoliageMaterialScaled(2, new Vector2(2f, 1.5f)),
+            1.15f, 1.22f, 0.85f);
+        gardenLettuceHeart = Tint(ProceduralTexture.FoliageMaterialScaled(2, new Vector2(1.5f, 1f)),
+            1.30f, 1.30f, 0.95f);
+        gardenCabbage = Tint(ProceduralTexture.FoliageMaterialScaled(1, new Vector2(2f, 1.5f)),
+            0.85f, 1.05f, 1.00f);
+        gardenCropLeaf = Tint(ProceduralTexture.FoliageMaterialScaled(0, new Vector2(1.5f, 1.5f)),
+            1.10f, 1.25f, 0.90f);
+        gardenFruitGreen = MakeMaterial(new Color(0.46f, 0.64f, 0.20f));
+        gardenStake = MakeMaterial(new Color(0.58f, 0.45f, 0.25f));
+        gardenMound = MakeMaterial(new Color(0.21f, 0.13f, 0.08f));
     }
 
     private static void Garden(Transform parent)
@@ -332,6 +384,12 @@ public sealed class CampusWorld
             new Vector3(6.2f, 0.17f, 6.2f), new Color(0.44f, 0.33f, 0.21f), root.transform);
         Primitive(PrimitiveType.Cylinder, "Garden Soil", new Vector3(0f, GardenSoil - 0.02f, GardenCentre),
             new Vector3(5.7f, 0.02f, 5.7f), new Color(0.26f, 0.17f, 0.10f), root.transform, false);
+
+        // Timber edging around the rim, so the bed has a raised lip and the soil
+        // sits inside a frame instead of ending on a bare cylinder edge.
+        var edging = Ring("Garden Edging", root.transform, 0.41f, 2.98f, 0.16f, 0.14f, 36,
+            new Color(0.34f, 0.24f, 0.14f));
+        edging.transform.localPosition = new Vector3(0f, 0.41f, GardenCentre);
 
         // Tilled furrows between the rows, so the soil reads as worked ground.
         for (int i = 0; i < GardenRows.Length + 1; i++)
@@ -402,80 +460,271 @@ public sealed class CampusWorld
     // upward from it, so a row change never leaves anything hovering.
     // ------------------------------------------------------------------
 
-    /// <summary>Loose-leaf head: a wide outer ring of leaves with a pale heart.</summary>
+    // ------------------------------------------------------------------
+    // Leaf mesh. One shared, low-poly, pointed leaf (about 50 triangles) whose
+    // base sits at the origin and whose tip points down +Z. Scaled it becomes a
+    // lettuce frill, a cabbage wrapper, a tomato leaf or a chili pod, so a whole
+    // plant is a handful of cheap objects instead of one big sphere.
+    // ------------------------------------------------------------------
+
+    private static Mesh leafMesh;
+
+    private static Mesh LeafMesh()
+    {
+        if (leafMesh != null)
+            return leafMesh;
+
+        const int sides = 8;
+        const int rings = 6;
+        int stride = sides + 1;
+
+        var verts = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        var tris = new List<int>();
+
+        // Interior rings, fattest in the middle and pinched toward both ends.
+        for (int k = 1; k < rings; k++)
+        {
+            float t = k / (float)rings;
+            float r = Mathf.Pow(Mathf.Sin(Mathf.PI * t), 0.75f) * 0.5f;
+
+            for (int i = 0; i <= sides; i++)
+            {
+                float a = i * Mathf.PI * 2f / sides;
+                verts.Add(new Vector3(Mathf.Cos(a) * r, Mathf.Sin(a) * r, t));
+                uvs.Add(new Vector2(i / (float)sides, t));
+            }
+        }
+
+        for (int k = 0; k < rings - 2; k++)
+        {
+            for (int i = 0; i < sides; i++)
+            {
+                int a = k * stride + i;
+                int b = a + 1;
+                int c = a + stride;
+                int d = c + 1;
+                tris.Add(a); tris.Add(c); tris.Add(b);
+                tris.Add(b); tris.Add(c); tris.Add(d);
+            }
+        }
+
+        int baseStart = verts.Count;
+        for (int i = 0; i < sides; i++)
+        {
+            verts.Add(Vector3.zero);
+            uvs.Add(new Vector2((i + 0.5f) / sides, 0f));
+        }
+
+        int tipStart = verts.Count;
+        for (int i = 0; i < sides; i++)
+        {
+            verts.Add(new Vector3(0f, 0f, 1f));
+            uvs.Add(new Vector2((i + 0.5f) / sides, 1f));
+        }
+
+        int lastRing = (rings - 2) * stride;
+        for (int i = 0; i < sides; i++)
+        {
+            tris.Add(baseStart + i); tris.Add(i); tris.Add(i + 1);
+            tris.Add(tipStart + i); tris.Add(lastRing + i); tris.Add(lastRing + i + 1);
+        }
+
+        // Make every face point away from the leaf's axis, whatever order the
+        // loops above happened to wind it in.
+        for (int i = 0; i < tris.Count; i += 3)
+        {
+            Vector3 p0 = verts[tris[i]];
+            Vector3 p1 = verts[tris[i + 1]];
+            Vector3 p2 = verts[tris[i + 2]];
+            Vector3 normal = Vector3.Cross(p1 - p0, p2 - p0);
+            Vector3 centre = (p0 + p1 + p2) / 3f;
+
+            if (Vector3.Dot(normal, new Vector3(centre.x, centre.y, 0f)) < 0f)
+            {
+                int swap = tris[i + 1];
+                tris[i + 1] = tris[i + 2];
+                tris[i + 2] = swap;
+            }
+        }
+
+        leafMesh = new Mesh { name = "Crop Leaf" };
+        leafMesh.SetVertices(verts);
+        leafMesh.SetUVs(0, uvs);
+        leafMesh.SetTriangles(tris, 0);
+        leafMesh.RecalculateNormals();
+        leafMesh.RecalculateBounds();
+        return leafMesh;
+    }
+
+    /// <summary>
+    /// One leaf growing out of <paramref name="basePos"/>. <paramref name="yaw"/> picks the
+    /// compass direction, <paramref name="lift"/> is how steeply it rises from flat (negative
+    /// hangs it downward), and <paramref name="roll"/> twists it a little so a rosette
+    /// does not look stamped.
+    /// </summary>
+    private static GameObject Leaf(Transform parent, string name, Vector3 basePos, float yaw,
+        float lift, float length, float width, float thickness, Material material, float roll = 0f)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = basePos;
+        go.transform.localRotation = Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(-lift, 0f, roll);
+        go.transform.localScale = new Vector3(width, thickness, length);
+        go.AddComponent<MeshFilter>().sharedMesh = LeafMesh();
+        go.AddComponent<MeshRenderer>().sharedMaterial = material;
+        return go;
+    }
+
+    private static Material Tint(Material material, float r, float g, float b)
+    {
+        var c = material.color;
+        material.color = new Color(c.r * r, c.g * g, c.b * b, 1f);
+        return material;
+    }
+
+    /// <summary>Small heap of loose soil the plant stands in, so nothing sits bare on the bed.</summary>
+    private static void Mound(Transform parent, Vector3 basePosition, float size)
+    {
+        Skin(Part(PrimitiveType.Sphere, "Crop Mound", parent,
+            basePosition + new Vector3(0f, 0.01f, 0f),
+            new Vector3(0.46f, 0.12f, 0.46f) * size, Color.white), gardenMound);
+    }
+
+    /// <summary>Open rosette: a ring of broad frilly leaves with a tighter ring standing up around a pale heart.</summary>
     private static void Lettuce(Transform parent, Vector3 basePosition, int variant)
     {
-        float size = 0.90f + (variant % 3) * 0.05f;
+        float size = 0.90f + (variant % 3) * 0.06f;
+        float twist = variant * 23f;
 
-        Skin(Part(PrimitiveType.Sphere, "Lettuce", parent,
-            basePosition + new Vector3(0f, 0.17f * size, 0f),
-            new Vector3(0.62f, 0.40f, 0.62f) * size, Color.white), gardenLeaf);
+        Mound(parent, basePosition, size);
+        var origin = basePosition + new Vector3(0f, 0.05f, 0f);
 
-        Skin(Part(PrimitiveType.Sphere, "Lettuce Heart", parent,
-            basePosition + new Vector3(0f, 0.30f * size, 0f),
-            new Vector3(0.34f, 0.26f, 0.34f) * size, Color.white), gardenLeafPale);
+        const int outer = 8;
+        for (int i = 0; i < outer; i++)
+        {
+            Leaf(parent, "Lettuce Leaf", origin, twist + i * 360f / outer,
+                16f + (i % 2) * 10f, 0.38f * size, 0.28f * size, 0.035f, gardenLettuce,
+                (i % 3 - 1) * 8f);
+        }
+
+        const int inner = 6;
+        for (int i = 0; i < inner; i++)
+        {
+            Leaf(parent, "Lettuce Inner Leaf", origin + new Vector3(0f, 0.02f, 0f),
+                twist + 20f + i * 360f / inner, 50f + (i % 2) * 12f,
+                0.28f * size, 0.19f * size, 0.03f, gardenLettuceHeart);
+        }
+
+        Leaf(parent, "Lettuce Heart", origin + new Vector3(0f, 0.03f, 0f), 0f, 88f,
+            0.20f * size, 0.14f * size, 0.14f * size, gardenLettuceHeart);
     }
 
-    /// <summary>Staked vine: stem, crown, and three fruits hanging on the outside.</summary>
+    /// <summary>Bamboo-staked vine: leaf tiers up the stem with ripe and green fruit hanging below them.</summary>
     private static void Tomato(Transform parent, Vector3 basePosition, int variant)
     {
+        Mound(parent, basePosition, 0.8f);
+
+        Skin(Part(PrimitiveType.Cylinder, "Tomato Stake", parent,
+            basePosition + new Vector3(0f, 0.55f, 0f),
+            new Vector3(0.04f, 0.55f, 0.04f), Color.white), gardenStake);
+
         Skin(Part(PrimitiveType.Cylinder, "Tomato Stem", parent,
-            basePosition + new Vector3(0f, 0.32f, 0f),
-            new Vector3(0.06f, 0.32f, 0.06f), Color.white), gardenStem);
+            basePosition + new Vector3(0.03f, 0.40f, 0f),
+            new Vector3(0.05f, 0.40f, 0.05f), Color.white), gardenStem);
 
-        Skin(Part(PrimitiveType.Sphere, "Tomato Crown", parent,
-            basePosition + new Vector3(0f, 0.68f, 0f),
-            new Vector3(0.78f, 0.70f, 0.78f), Color.white), gardenLeaf);
+        // Three leaf tiers, each turned so no tier sits straight over another.
+        for (int tier = 0; tier < 3; tier++)
+        {
+            float y = 0.26f + tier * 0.20f;
+            float length = 0.34f - tier * 0.04f;
 
+            for (int i = 0; i < 3; i++)
+            {
+                Leaf(parent, "Tomato Leaf", basePosition + new Vector3(0f, y, 0f),
+                    variant * 20f + tier * 40f + i * 120f, 32f + tier * 6f,
+                    length, 0.15f, 0.03f, gardenCropLeaf, (i - 1) * 10f);
+            }
+        }
+
+        // Fruit hangs off the stem under the leaves, each with a green calyx cap.
+        // One per plant stays green on every other plant, so the row is not uniform.
         for (int i = 0; i < 3; i++)
         {
-            float rad = (i * 120f + (variant % 3) * 25f) * Mathf.Deg2Rad;
+            float rad = (i * 120f + (variant % 3) * 25f + 40f) * Mathf.Deg2Rad;
+            var centre = basePosition + new Vector3(Mathf.Sin(rad) * 0.13f, 0.22f + i * 0.14f,
+                Mathf.Cos(rad) * 0.13f);
+            Material fruit = (i == 0 && variant % 2 == 0) ? gardenFruitGreen : gardenFruit;
 
-            // Hung at the crown's outer edge and just under it, otherwise the
-            // fruit sits inside the foliage sphere and is never seen.
-            Skin(Part(PrimitiveType.Sphere, "Tomato Fruit", parent,
-                basePosition + new Vector3(Mathf.Sin(rad) * 0.30f, 0.40f - i * 0.06f,
-                    Mathf.Cos(rad) * 0.30f),
-                new Vector3(0.15f, 0.15f, 0.15f), Color.white), gardenFruit);
+            Skin(Part(PrimitiveType.Sphere, "Tomato Fruit", parent, centre,
+                new Vector3(0.15f, 0.14f, 0.15f), Color.white), fruit);
+            Skin(Part(PrimitiveType.Sphere, "Tomato Calyx", parent,
+                centre + new Vector3(0f, 0.065f, 0f),
+                new Vector3(0.08f, 0.03f, 0.08f), Color.white), gardenStem);
         }
     }
 
-    /// <summary>Tight head wrapped in four broad outer leaves laid flat on the soil.</summary>
+    /// <summary>Round head cupped by overlapping wrapper leaves, with broad outer leaves lying around the base.</summary>
     private static void Cabbage(Transform parent, Vector3 basePosition, int variant)
     {
-        for (int i = 0; i < 4; i++)
-        {
-            float angle = i * 90f + (variant % 2) * 22f;
-            float rad = angle * Mathf.Deg2Rad;
+        float twist = variant * 31f;
 
-            Skin(Part(PrimitiveType.Sphere, "Cabbage Leaf", parent,
-                basePosition + new Vector3(Mathf.Sin(rad) * 0.28f, 0.12f, Mathf.Cos(rad) * 0.28f),
-                new Vector3(0.34f, 0.14f, 0.30f), Color.white,
-                new Vector3(0f, -angle, -14f)), gardenLeaf);
+        Mound(parent, basePosition, 1.1f);
+        var origin = basePosition + new Vector3(0f, 0.04f, 0f);
+
+        // Big flat outer leaves first, so the head and wrappers sit on top of them.
+        for (int i = 0; i < 5; i++)
+        {
+            Leaf(parent, "Cabbage Outer Leaf", origin, twist + i * 72f,
+                14f + (i % 2) * 8f, 0.46f, 0.40f, 0.04f, gardenCabbage,
+                i % 2 == 0 ? 6f : -6f);
         }
 
-        Skin(Part(PrimitiveType.Sphere, "Cabbage Heart", parent,
-            basePosition + new Vector3(0f, 0.22f, 0f),
-            new Vector3(0.50f, 0.44f, 0.50f), Color.white), gardenLeafPale);
+        Skin(Part(PrimitiveType.Sphere, "Cabbage Head", parent,
+            basePosition + new Vector3(0f, 0.20f, 0f),
+            new Vector3(0.32f, 0.30f, 0.32f), Color.white), gardenLettuceHeart);
+
+        // Wrapper leaves stand up around the head and close over it.
+        for (int i = 0; i < 6; i++)
+        {
+            Leaf(parent, "Cabbage Wrapper", origin + new Vector3(0f, 0.02f, 0f),
+                twist + 30f + i * 60f, 64f + (i % 2) * 8f,
+                0.36f, 0.26f, 0.035f, gardenCabbage);
+        }
     }
 
-    /// <summary>Bushy plant with two pods hanging under the leaves.</summary>
+    /// <summary>Bushy plant: tiers of small pointed leaves with slim red and green pods hanging under them.</summary>
     private static void Chili(Transform parent, Vector3 basePosition, int variant)
     {
+        Mound(parent, basePosition, 0.75f);
+
         Skin(Part(PrimitiveType.Cylinder, "Chili Stem", parent,
-            basePosition + new Vector3(0f, 0.28f, 0f),
-            new Vector3(0.05f, 0.28f, 0.05f), Color.white), gardenStem);
+            basePosition + new Vector3(0f, 0.30f, 0f),
+            new Vector3(0.04f, 0.30f, 0.04f), Color.white), gardenStem);
 
-        Skin(Part(PrimitiveType.Sphere, "Chili Bush", parent,
-            basePosition + new Vector3(0f, 0.58f, 0f),
-            new Vector3(0.58f, 0.52f, 0.58f), Color.white), gardenLeaf);
-
-        for (int side = -1; side <= 1; side += 2)
+        for (int tier = 0; tier < 2; tier++)
         {
-            Skin(Part(PrimitiveType.Sphere, "Chili Pod", parent,
-                basePosition + new Vector3(side * 0.19f, 0.42f, (variant % 2) * 0.10f - 0.05f),
-                new Vector3(0.08f, 0.20f, 0.08f), Color.white,
-                new Vector3(0f, 0f, side * 10f)), gardenFruit);
+            float y = 0.30f + tier * 0.18f;
+
+            for (int i = 0; i < 4; i++)
+            {
+                Leaf(parent, "Chili Leaf", basePosition + new Vector3(0f, y, 0f),
+                    variant * 25f + tier * 45f + i * 90f, 38f + tier * 10f,
+                    0.27f - tier * 0.03f, 0.12f, 0.025f, gardenCropLeaf,
+                    i % 2 == 0 ? 8f : -8f);
+            }
+        }
+
+        // Pods hang straight down from the branches, alternating ripe and unripe.
+        for (int i = 0; i < 4; i++)
+        {
+            float yaw = variant * 25f + 20f + i * 90f;
+            float rad = yaw * Mathf.Deg2Rad;
+            var top = basePosition + new Vector3(Mathf.Sin(rad) * 0.12f,
+                0.48f - (i % 2) * 0.08f, Mathf.Cos(rad) * 0.12f);
+
+            Leaf(parent, "Chili Pod", top, yaw, -80f, 0.17f, 0.045f, 0.045f,
+                i % 2 == 0 ? gardenFruit : gardenFruitGreen);
         }
     }
 
@@ -733,8 +982,25 @@ public sealed class CampusWorld
             new Vector3(-30f, 0f, 2f), new Vector3(30f, 0f, 2f)
         };
 
+        // Set to false to bring back the old voxel oak (Tree() below is untouched).
+        bool useStylizedTrees = true;
+
+        // Mix of species so the grove does not look cloned: rain trees and broadleaf
+        // on opposite diagonals of the four corners, pines on the two side trees.
+        EducationSayans.TreeStyle[] styles =
+        {
+            EducationSayans.TreeStyle.RainTree, EducationSayans.TreeStyle.Broadleaf,
+            EducationSayans.TreeStyle.Broadleaf, EducationSayans.TreeStyle.RainTree,
+            EducationSayans.TreeStyle.Pine, EducationSayans.TreeStyle.Pine
+        };
+
         for (int i = 0; i < trees.Length; i++)
-            Tree(root.transform, i, trees[i]);
+        {
+            if (useStylizedTrees)
+                EducationSayans.StylizedTree.Create(styles[i], trees[i], i, 1.15f, root.transform);
+            else
+                Tree(root.transform, i, trees[i]);
+        }
 
         for (int i = -1; i <= 1; i += 2)
         {
