@@ -47,7 +47,8 @@ public sealed class GameUI : MonoBehaviour
     private Text challengePrompt;
     private Text challengeFeedback;
     private Text challengeTimer;
-    private Text endTitle;
+    private Button continueButton;
+    private Text continueLabel;    private Text endTitle;
     private Text endBody;
     private Button[] optionButtons = Array.Empty<Button>();
     private Button startButton;
@@ -196,8 +197,8 @@ public sealed class GameUI : MonoBehaviour
         string guide =
             "<b>MISSION</b>\n" +
             "Five glowing stations are placed around the campus: Library, Science Lab, History Hall,\n" +
-            "Computer Lab and Eco Garden. Walk to a station and answer its question to unlock it.\n" +
-            "Clear all five, then walk through the Graduation Gate to graduate.\n\n" +
+            "Computer Lab and Eco Garden. Each station asks three questions in a row, and clearing\n" +
+            "all three clears the station. Clear all five, then walk through the Graduation Gate.\n\n" +
             "<b>DIFFICULTY</b>\n" +
             "EASY - warm-up questions and 8 minutes on the clock.\n" +
             "MEDIUM - standard questions and 6 minutes on the clock.\n" +
@@ -356,8 +357,9 @@ public sealed class GameUI : MonoBehaviour
         }
         optionButtons = buttons;
 
-        ButtonArea("Continue", challengePanel.transform, "CONTINUE", new Vector2(0f, -280f),
-            new Vector2(280f, 58f), ButtonColor, () => game.CloseChallenge());
+        continueButton = ButtonArea("Continue", challengePanel.transform, "CONTINUE", new Vector2(0f, -280f),
+            new Vector2(280f, 58f), ButtonColor, () => game.ContinueChallenge());
+        continueLabel = continueButton.transform.Find("Label")?.GetComponent<Text>();
     }
 
     private void BuildPause()
@@ -499,11 +501,39 @@ public sealed class GameUI : MonoBehaviour
     public void ShowChallenge(ChallengeStation station)
     {
         HideAll();
+        FillChallenge(station);
+        challengePanel.SetActive(true);
+        Focus(optionButtons[0]);
+    }
+
+    /// <summary>
+    /// Swaps the card on to the station's next question without closing and
+    /// reopening it, so the timer, panel and focus never flicker mid-visit.
+    /// </summary>
+    public void RefreshChallenge(ChallengeStation station)
+    {
+        FillChallenge(station);
+        Focus(optionButtons[0]);
+    }
+
+    private void FillChallenge(ChallengeStation station)
+    {
         challengeTitle.text = station.Title;
-        challengeSubject.text = station.Subject + "  |  CHALLENGE";
+        challengeSubject.text = station.Subject + "  |  QUESTION "
+            + station.QuestionNumber + " OF " + ChallengeStation.QuestionsPerStation;
         challengePrompt.text = station.Prompt;
         challengeFeedback.text = string.Empty;
         UpdateHudTimer(game.TimeLeft);
+
+        // The button's job changes on the last card: it carries the player on to
+        // the next question for the first two, and finishes the station on the
+        // third, so the label says which one is about to happen.
+        if (continueLabel != null)
+        {
+            continueLabel.text = station.QuestionNumber >= ChallengeStation.QuestionsPerStation
+                ? "FINISH"
+                : "CONTINUE";
+        }
 
         for (int i = 0; i < optionButtons.Length && i < station.Options.Length; i++)
         {
@@ -523,9 +553,6 @@ public sealed class GameUI : MonoBehaviour
                     lx.text = station.Options[i];
             }
         }
-
-        challengePanel.SetActive(true);
-        Focus(optionButtons[0]);
     }
 
     public void ShowFeedback(string message, bool correct, int solved, int total, int score)

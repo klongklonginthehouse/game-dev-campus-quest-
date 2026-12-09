@@ -122,18 +122,49 @@ public sealed class CampusWorld
         root.transform.SetParent(parent);
         root.transform.position = origin;
 
-        Primitive(PrimitiveType.Cube, name + " Body", origin + new Vector3(0f, 2.2f, 0f),
-            new Vector3(12f, 4.4f, 9f), Wall, root.transform);
-        Primitive(PrimitiveType.Cube, name + " Roof", origin + new Vector3(0f, 4.65f, 0f),
-            new Vector3(12.8f, 0.5f, 9.8f), Roof, root.transform, false);
-        Primitive(PrimitiveType.Cube, name + " Door", origin + new Vector3(0f, 1.25f, 4.56f),
+        // The body is a hollow shell rather than one solid cube: separate walls, floor,
+        // roof, and a front wall split around two window openings. Without the openings
+        // there is nothing to see through, and the classroom inside stays sealed in stone.
+        const float W = 12f, H = 4.4f, D = 9f;
+        const float wt = 0.16f, zf = D * 0.5f;
+
+        Primitive(PrimitiveType.Cube, name + " Floor", origin + new Vector3(0f, 0.05f, 0f),
+            new Vector3(W, 0.1f, D), new Color(0.76f, 0.74f, 0.70f), root.transform, false);
+        Primitive(PrimitiveType.Cube, name + " Back Wall", origin + new Vector3(0f, H * 0.5f, -zf),
+            new Vector3(W, H, wt), Wall, root.transform);
+        Primitive(PrimitiveType.Cube, name + " Left Wall", origin + new Vector3(-W * 0.5f, H * 0.5f, 0f),
+            new Vector3(wt, H, D), Wall, root.transform);
+        Primitive(PrimitiveType.Cube, name + " Right Wall", origin + new Vector3(W * 0.5f, H * 0.5f, 0f),
+            new Vector3(wt, H, D), Wall, root.transform);
+        Primitive(PrimitiveType.Cube, name + " Roof", origin + new Vector3(0f, H + 0.25f, 0f),
+            new Vector3(W + 0.8f, 0.5f, D + 0.8f), Roof, root.transform, false);
+        Primitive(PrimitiveType.Cube, name + " Door", origin + new Vector3(0f, 1.25f, zf + 0.06f),
             new Vector3(2.2f, 2.5f, 0.12f), Wood, root.transform, false);
 
-        for (int i = -1; i <= 1; i += 2)
+        // Front wall split into piers and bands around the two openings.
+        // Openings: |x| 2.4 .. 5.0, y 1.1 .. 3.3. Piers at x = 0 and x = +-5.5.
+        const float openMid = 2.4f, openOuter = 5.0f;
+        const float openLow = 1.1f, openHigh = 3.3f;
+
+        Primitive(PrimitiveType.Cube, name + " Front Bottom", origin + new Vector3(0f, openLow * 0.5f, zf),
+            new Vector3(W, openLow, wt), Wall, root.transform);
+        Primitive(PrimitiveType.Cube, name + " Front Top", origin + new Vector3(0f, openHigh + (H - openHigh) * 0.5f, zf),
+            new Vector3(W, H - openHigh, wt), Wall, root.transform);
+        Primitive(PrimitiveType.Cube, name + " Front Center", origin + new Vector3(0f, (openLow + openHigh) * 0.5f, zf),
+            new Vector3(openMid * 2f, openHigh - openLow, wt), Wall, root.transform);
+        for (int side = -1; side <= 1; side += 2)
         {
-            GalleryPanel(root.transform, name + " Gallery",
-                origin + new Vector3(i * 3.7f, 2.35f, 4.56f));
+            float pierCentre = side * (W * 0.5f + openOuter) * 0.5f;
+            Primitive(PrimitiveType.Cube, name + " Front Pier", origin + new Vector3(pierCentre, (openLow + openHigh) * 0.5f, zf),
+                new Vector3(W * 0.5f - openOuter, openHigh - openLow, wt), Wall, root.transform);
+
+            float windowX = side * (openMid + openOuter) * 0.5f;
+            ClassroomWindow(root.transform, name + " Window",
+                origin + new Vector3(windowX, (openLow + openHigh) * 0.5f, zf),
+                openOuter - openMid, openHigh - openLow);
         }
+
+        BuildClassroom(root.transform, origin, name, accent);
 
         // TextMesh's readable face is its local -Z. The door is on +Z, so flip
         // the sign 180 degrees to put that face toward the player at the door.
@@ -143,7 +174,7 @@ public sealed class CampusWorld
         // Hidden side quest: a paper note tucked on the back wall, in the shadow
         // of the building. Not listed anywhere in HOW TO PLAY.
         var note = Primitive(PrimitiveType.Cube, name + " Hidden Note",
-            origin + new Vector3(0f, 1.35f, -4.35f),
+            origin + new Vector3(0f, 1.35f, -4.63f),
             new Vector3(0.55f, 0.75f, 0.06f), new Color(0.92f, 0.88f, 0.78f),
             root.transform, true);
         if (note != null)
@@ -453,6 +484,10 @@ public sealed class CampusWorld
             0.075f, new Color(0.42f, 0.80f, 0.46f), Vector3.zero);
         Sign("quest", new Vector3(signX, postHeight + 0.28f, signZ - 0.06f), root.transform,
             0.050f, new Color(0.42f, 0.80f, 0.46f), Vector3.zero);
+
+        // Bees and butterflies working the bed: butterflies drift over it and settle on
+        // the plants, bees hover at the sunflowers and crops.
+        GardenInsects.Spawn(root.transform, new Vector3(0f, 0f, GardenCentre), GardenSoil, GardenRows);
     }
 
     // ------------------------------------------------------------------
@@ -1562,5 +1597,178 @@ public sealed class CampusWorld
         trigger.center = new Vector3(0f, 1.4f, 0f);
 
         root.AddComponent<PortalEffect>();
+    }
+
+    // ------------------------------------------------------------------
+    // Window glass + classroom interior
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// URP Lit (or Standard) surface configured as a transparent pane: low alpha,
+    /// smooth and faintly metallic so it catches a little sky without going mirror.
+    /// Unity 6 neighbours: the URP transparent path needs both the _Surface float and
+    /// the _SURFACE_TYPE_TRANSPARENT keyword, otherwise the shader stays opaque and
+    /// the pane renders as a solid blue slab.
+    /// </summary>
+    private static Material GlassMaterial()
+    {
+        var shader = Shader.Find("Universal Render Pipeline/Lit");
+        if (shader == null) shader = Shader.Find("Standard");
+        var mat = new Material(shader) { name = "Window Glass" };
+        mat.color = new Color(0.74f, 0.85f, 0.96f, 0.16f);
+
+        if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.92f);
+        if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", 0.92f);
+        if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.12f);
+
+        if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
+        if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f);
+        if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+        if (mat.HasProperty("_Mode")) mat.SetFloat("_Mode", 3f); // Standard: Transparent
+
+        if (mat.HasProperty("_SrcBlend"))
+            mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        if (mat.HasProperty("_DstBlend"))
+            mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+
+        mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        mat.DisableKeyword("_ALPHATEST_ON");
+        mat.SetOverrideTag("RenderType", "Transparent");
+        mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+        return mat;
+    }
+
+    private static void ClassroomWindow(Transform parent, string name, Vector3 centre,
+        float width, float height)
+    {
+        var frameColor = new Color(0.26f, 0.28f, 0.31f);
+        const float depth = 0.18f, bar = 0.10f;
+
+        // Outer frame, sitting in the opening.
+        Primitive(PrimitiveType.Cube, name + " Frame Top",
+            centre + new Vector3(0f, height * 0.5f - bar * 0.5f, 0f),
+            new Vector3(width, bar, depth), frameColor, parent, false);
+        Primitive(PrimitiveType.Cube, name + " Frame Bottom",
+            centre + new Vector3(0f, -height * 0.5f + bar * 0.5f, 0f),
+            new Vector3(width, bar, depth), frameColor, parent, false);
+        Primitive(PrimitiveType.Cube, name + " Frame Left",
+            centre + new Vector3(-width * 0.5f + bar * 0.5f, 0f, 0f),
+            new Vector3(bar, height, depth), frameColor, parent, false);
+        Primitive(PrimitiveType.Cube, name + " Frame Right",
+            centre + new Vector3(width * 0.5f - bar * 0.5f, 0f, 0f),
+            new Vector3(bar, height, depth), frameColor, parent, false);
+
+        // Mullions: one vertical, one horizontal, splitting the pane into four lights.
+        Primitive(PrimitiveType.Cube, name + " Mullion V", centre + new Vector3(0f, 0f, 0.03f),
+            new Vector3(0.06f, height - bar * 2f, 0.10f), frameColor, parent, false);
+        Primitive(PrimitiveType.Cube, name + " Mullion H", centre + new Vector3(0f, 0f, 0.03f),
+            new Vector3(width - bar * 2f, 0.06f, 0.10f), frameColor, parent, false);
+
+        // The pane itself. Keeps its collider so the player can look in but not walk
+        // through the window.
+        var glass = Primitive(PrimitiveType.Cube, name + " Glass", centre + new Vector3(0f, 0f, 0.04f),
+            new Vector3(width - bar * 1.6f, height - bar * 1.6f, 0.03f),
+            new Color(0.74f, 0.85f, 0.96f), parent);
+        if (glass != null)
+        {
+            var r = glass.GetComponent<Renderer>();
+            if (r != null) r.sharedMaterial = GlassMaterial();
+        }
+    }
+
+    private static void BuildClassroom(Transform parent, Vector3 origin, string name, Color accent)
+    {
+        var room = new GameObject(name + " Classroom");
+        room.transform.SetParent(parent);
+        room.transform.position = origin;
+
+        var interiorFloor = new Color(0.80f, 0.74f, 0.60f);
+        var interiorWall = new Color(0.91f, 0.90f, 0.86f);
+
+        // Shell of the room. Sits just inside the outer walls so no surfaces fight.
+        Primitive(PrimitiveType.Cube, name + " Class Floor", origin + new Vector3(0f, 0.13f, 0f),
+            new Vector3(11.5f, 0.04f, 8.4f), interiorFloor, room.transform, false);
+        Primitive(PrimitiveType.Cube, name + " Class Wall Back", origin + new Vector3(0f, 2.2f, -4.28f),
+            new Vector3(11.5f, 4.2f, 0.08f), interiorWall, room.transform, false);
+        Primitive(PrimitiveType.Cube, name + " Class Wall Left", origin + new Vector3(-5.8f, 2.2f, 0f),
+            new Vector3(0.08f, 4.2f, 8.4f), interiorWall, room.transform, false);
+        Primitive(PrimitiveType.Cube, name + " Class Wall Right", origin + new Vector3(5.8f, 2.2f, 0f),
+            new Vector3(0.08f, 4.2f, 8.4f), interiorWall, room.transform, false);
+        Primitive(PrimitiveType.Cube, name + " Class Ceiling", origin + new Vector3(0f, 4.30f, 0f),
+            new Vector3(11.5f, 0.08f, 8.4f), new Color(0.95f, 0.95f, 0.93f), room.transform, false);
+
+        // Whiteboard on the back wall, framed in the building's accent colour.
+        Primitive(PrimitiveType.Cube, name + " Whiteboard Frame", origin + new Vector3(0f, 2.55f, -4.235f),
+            new Vector3(6.6f, 2.1f, 0.04f), accent, room.transform, false);
+        Primitive(PrimitiveType.Cube, name + " Whiteboard", origin + new Vector3(0f, 2.55f, -4.205f),
+            new Vector3(6.4f, 1.9f, 0.03f), new Color(0.97f, 0.97f, 0.96f), room.transform, false);
+
+        // Teacher's desk at the front.
+        Primitive(PrimitiveType.Cube, name + " Teacher Desk Top", origin + new Vector3(0f, 0.74f, -2.9f),
+            new Vector3(2.8f, 0.12f, 1.0f), new Color(0.55f, 0.38f, 0.22f), room.transform, false);
+        Primitive(PrimitiveType.Cube, name + " Teacher Desk Body", origin + new Vector3(0f, 0.37f, -2.9f),
+            new Vector3(2.5f, 0.74f, 0.8f), new Color(0.45f, 0.30f, 0.17f), room.transform, false);
+
+        // Two rows of three desks and chairs, facing the board.
+        for (int row = 0; row < 2; row++)
+        {
+            float z = 2.4f - row * 1.6f;
+            for (int col = 0; col < 3; col++)
+            {
+                float x = (col - 1) * 3.3f;
+                ClassroomDesk(room.transform, name, origin + new Vector3(x, 0f, z));
+            }
+        }
+
+        // Emissive ceiling panels plus matching point lights, so the room reads from
+        // outside the glass. Shadows off: these are fill, and two shadow-casting
+        // lights per building times four buildings is not worth the frame budget.
+        for (int i = -1; i <= 1; i += 2)
+        {
+            var panel = Primitive(PrimitiveType.Cube, name + " Light Panel",
+                origin + new Vector3(0f, 4.24f, i * 1.7f),
+                new Vector3(5.4f, 0.05f, 0.5f), new Color(1f, 0.99f, 0.94f), room.transform, false);
+            if (panel != null)
+            {
+                var pr = panel.GetComponent<Renderer>();
+                if (pr != null && pr.sharedMaterial != null)
+                {
+                    pr.sharedMaterial.EnableKeyword("_EMISSION");
+                    pr.sharedMaterial.SetColor("_EmissionColor", new Color(1f, 0.97f, 0.88f) * 1.7f);
+                }
+            }
+
+            var lightGo = new GameObject(name + " Room Light");
+            lightGo.transform.SetParent(room.transform);
+            lightGo.transform.position = origin + new Vector3(0f, 3.8f, i * 1.7f);
+            var light = lightGo.AddComponent<Light>();
+            light.type = LightType.Point;
+            light.color = new Color(1f, 0.97f, 0.90f);
+            light.intensity = 1.5f;
+            light.range = 12f;
+            light.shadows = LightShadows.None;
+        }
+    }
+
+    private static void ClassroomDesk(Transform parent, string name, Vector3 at)
+    {
+        var wood = new Color(0.56f, 0.39f, 0.23f);
+        var woodDark = new Color(0.44f, 0.30f, 0.17f);
+        var metal = new Color(0.30f, 0.32f, 0.36f);
+
+        Primitive(PrimitiveType.Cube, name + " Desk Top", at + new Vector3(0f, 0.72f, 0f),
+            new Vector3(1.30f, 0.08f, 0.62f), wood, parent, false);
+        Primitive(PrimitiveType.Cube, name + " Desk Body", at + new Vector3(0f, 0.34f, -0.05f),
+            new Vector3(1.18f, 0.68f, 0.48f), woodDark, parent, false);
+
+        Primitive(PrimitiveType.Cube, name + " Chair Seat", at + new Vector3(0f, 0.45f, 0.62f),
+            new Vector3(0.55f, 0.07f, 0.55f), metal, parent, false);
+        Primitive(PrimitiveType.Cube, name + " Chair Back", at + new Vector3(0f, 0.78f, 0.86f),
+            new Vector3(0.55f, 0.55f, 0.07f), metal, parent, false);
+        for (int i = -1; i <= 1; i += 2)
+        {
+            Primitive(PrimitiveType.Cube, name + " Chair Leg", at + new Vector3(i * 0.20f, 0.23f, 0.62f),
+                new Vector3(0.06f, 0.46f, 0.06f), metal, parent, false);
+        }
     }
 }

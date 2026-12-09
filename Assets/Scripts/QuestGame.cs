@@ -48,6 +48,10 @@ public sealed class QuestGame : MonoBehaviour
     private int solvedCount;
     private int score;
     private ChallengeStation activeStation;
+
+    // True between a correct answer and the CONTINUE press that carries the card
+    // on to the station's next question.
+    private bool advancePending;
     private FirstPersonPlayer player;
     private InstructorNpc instructor;
     private GameUI ui;
@@ -271,7 +275,12 @@ public sealed class QuestGame : MonoBehaviour
 
         var nearest = NearestStation();
         if (nearest != null)
+        {
+            if (nearest.AnsweredCount > 0)
+                return "Press E to continue " + nearest.Title + "  ("
+                    + nearest.QuestionNumber + " of " + ChallengeStation.QuestionsPerStation + ")";
             return "Press E to enter " + nearest.Title;
+        }
 
         return "Explore the campus. Find the glowing stations and press E to learn";
     }
@@ -390,11 +399,25 @@ public sealed class QuestGame : MonoBehaviour
 
         if (activeStation.IsCorrect(choice))
         {
-            activeStation.MarkSolved();
-            solvedCount++;
+            // Each station asks three questions. The station only counts as
+            // cleared on the third correct answer, so the HUD counter and the
+            // gate check stay a count of stations, not of questions.
+            bool cleared = activeStation.AnswerCorrect();
+            advancePending = !cleared;
             score += 100 + Mathf.RoundToInt(timeLeft * 0.1f);
             audioKit.PlayCorrect();
-            ui.ShowFeedback(activeStation.Explanation, true, solvedCount, stations.Count, score);
+
+            if (cleared)
+            {
+                solvedCount++;
+                ui.ShowFeedback(activeStation.Explanation, true, solvedCount, stations.Count, score);
+            }
+            else
+            {
+                ui.ShowFeedback("Correct. Question " + (activeStation.QuestionNumber + 1)
+                    + " of " + ChallengeStation.QuestionsPerStation + " is next.",
+                    true, solvedCount, stations.Count, score);
+            }
         }
         else
         {
@@ -408,11 +431,33 @@ public sealed class QuestGame : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// The CONTINUE button on the challenge card. A correct answer that was not
+    /// the station's last one moves the card on to the next question; anything
+    /// else closes the card and puts the player back on the campus.
+    /// </summary>
+    public void ContinueChallenge()
+    {
+        if (state != State.Challenge)
+            return;
+
+        if (advancePending && activeStation != null && !activeStation.IsSolved)
+        {
+            advancePending = false;
+            activeStation.NextQuestion();
+            ui.RefreshChallenge(activeStation);
+            return;
+        }
+
+        CloseChallenge();
+    }
+
     public void CloseChallenge()
     {
         if (state != State.Challenge)
             return;
 
+        advancePending = false;
         activeStation = null;
         ui.HideChallenge();
         state = State.Playing;

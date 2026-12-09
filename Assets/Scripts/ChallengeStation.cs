@@ -14,6 +14,19 @@ public sealed class ChallengeStation : MonoBehaviour
     public string Explanation { get; private set; }
     public int CorrectIndex { get; private set; }
     public bool IsSolved { get; private set; }
+
+    /// <summary>
+    /// Questions a station asks before it counts as cleared. Every tier uses the
+    /// same number; difficulty changes the pool and the clock, never the count.
+    /// </summary>
+    public const int QuestionsPerStation = 3;
+
+    /// <summary>1-based position of the question currently on the card.</summary>
+    public int QuestionNumber { get; private set; } = 1;
+
+    /// <summary>How many questions this visit has already answered correctly.</summary>
+    public int AnsweredCount { get; private set; }
+
     public float InteractionRadius => 3.8f;
 
     private Transform beacon;
@@ -23,6 +36,11 @@ public sealed class ChallengeStation : MonoBehaviour
     private BeaconGlow glowFx;
     private Color accent;
     private ChallengeQuestion[] pool;
+
+    // The three questions this visit will ask, drawn without repeats so a single
+    // station never shows the same card twice in one run.
+    private readonly List<ChallengeQuestion> queue = new();
+    private int queueIndex;
 
     // Motion of the floating marker. The plain sphere keeps the original strong
     // pulse and quick spin; the Computer Lab model turns slowly, breathes a
@@ -1957,15 +1975,56 @@ public sealed class ChallengeStation : MonoBehaviour
     }
 
     /// <summary>
-    /// Draws a random question from the pool and shuffles its options so the
-    /// correct answer is not always in the same slot. Called on every new run.
+    /// Draws a fresh set of three distinct questions for this visit and shows the
+    /// first one. Called on every new run, and whenever the tier changes.
     /// </summary>
     public void SelectQuestion()
     {
+        BuildQueue();
+        LoadQuestion(0);
+    }
+
+    private void BuildQueue()
+    {
+        queue.Clear();
+        queueIndex = 0;
+        QuestionNumber = 1;
+        AnsweredCount = 0;
+
         if (pool == null || pool.Length == 0)
             return;
 
-        var question = pool[Random.Range(0, pool.Length)];
+        // Partial Fisher-Yates over the pool indices, then take the first three.
+        // Drawing distinct indices is what stops a station repeating a question
+        // inside a single visit; the shuffle keeps the order fresh between runs.
+        var indices = new List<int>(pool.Length);
+        for (int i = 0; i < pool.Length; i++)
+            indices.Add(i);
+
+        int draws = Mathf.Min(QuestionsPerStation, indices.Count);
+        for (int i = 0; i < draws; i++)
+        {
+            int pick = Random.Range(i, indices.Count);
+            int swap = indices[i];
+            indices[i] = indices[pick];
+            indices[pick] = swap;
+            queue.Add(pool[indices[i]]);
+        }
+    }
+
+    /// <summary>
+    /// Puts one queued question on the card and shuffles its options so the
+    /// correct answer is not always in the same slot.
+    /// </summary>
+    private void LoadQuestion(int index)
+    {
+        if (queue.Count == 0)
+            return;
+
+        queueIndex = Mathf.Clamp(index, 0, queue.Count - 1);
+        QuestionNumber = queueIndex + 1;
+
+        var question = queue[queueIndex];
         Prompt = question.Prompt;
         Explanation = question.Explanation;
 
@@ -1991,6 +2050,29 @@ public sealed class ChallengeStation : MonoBehaviour
         CorrectIndex = System.Array.IndexOf(order, question.CorrectIndex);
     }
 
+    /// <summary>
+    /// Records a correct answer. Returns true when that was the last question and
+    /// the station is now cleared; false when another question is waiting.
+    /// </summary>
+    public bool AnswerCorrect()
+    {
+        AnsweredCount = Mathf.Min(AnsweredCount + 1, queue.Count);
+
+        if (AnsweredCount >= queue.Count && queue.Count > 0)
+        {
+            MarkSolved();
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Moves the card on to the next queued question.</summary>
+    public void NextQuestion()
+    {
+        LoadQuestion(queueIndex + 1);
+    }
+
     public void MarkSolved()
     {
         IsSolved = true;
@@ -2000,6 +2082,8 @@ public sealed class ChallengeStation : MonoBehaviour
     public void ResetStation()
     {
         IsSolved = false;
+        QuestionNumber = 1;
+        AnsweredCount = 0;
         ApplyBeaconColors(false);
     }
 

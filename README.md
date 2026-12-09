@@ -62,11 +62,11 @@ the main menu, or the pause card.
 - Follow the glowing beacons to the five station buildings around the plaza.
 - Press `E` near a station to open its multiple-choice challenge. The clock
   keeps running while a challenge is open, and a live clock shows on the card.
-- Each subject draws a random question from a pool of 5 for the chosen
-  difficulty, and the answer options are shuffled, so every run presents a
-  different set.
-- Answer correctly to score. A wrong answer costs 10 seconds but lets you retry.
-  Answers can be clicked, or picked with `1`-`4` for A-D.
+- Each station asks **three questions in a row**, and clearing all three clears
+  that station. Each question is drawn from a pool of 15 for the chosen
+  difficulty, with the options shuffled, so every run presents a different set.
+- Answer correctly to score. A wrong answer costs 10 seconds but lets you retry
+  the same question. Answers can be clicked, or picked with `1`-`4` for A-D.
 - Clearing all five stations lights the gold Graduation Gate beacon.
 - Walk through the gate to graduate. There is no key to press: the arch is a
   trigger, and crossing it with every station cleared ends the run.
@@ -133,10 +133,10 @@ survive the change.
   label and colour, and the menu blurb, all keyed in one place.
 - `CampusWorld` — procedural campus ground, paths, buildings, signage, the
   fenced perimeter, the graduation gate and the planted eco garden.
-- `ChallengeSystem` — three question tiers per subject, five questions each, and
-  `PoolFor(title, difficulty)` to hand a station the right one.
-- `ChallengeStation` — station data, difficulty pool swap, random question draw,
-  option shuffle, beacon, solved state.
+- `ChallengeSystem` — three question tiers per subject, fifteen questions each,
+  and `PoolFor(title, difficulty)` to hand a station the right one.
+- `ChallengeStation` — station data, difficulty pool swap, a per-visit queue of
+  three distinct questions, option shuffle, beacon, solved state.
 - `FirstPersonPlayer` — character controller: WASD, mouse look, sprint, jump.
 - `GraduationGown` — the academic toga (robe, gold trim, bell sleeves,
   mortarboard, cord and tassel) built on the avatar and revealed at the gate.

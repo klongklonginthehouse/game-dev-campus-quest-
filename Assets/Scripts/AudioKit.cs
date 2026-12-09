@@ -76,9 +76,9 @@ public sealed class AudioKit : MonoBehaviour
         victory = Tone("Victory", new[] { 392f, 523.25f, 659.25f, 783.99f, 1046.5f }, 1.2f, 0.4f);
 
         // A loss needs its own cue. Reusing the wrong-answer sting made a lost run
-        // sound like a mistyped option, so the bell falls through a minor triad
-        // instead: it descends, and it is twice as long as a single mistake.
-        gameOver = Tone("Game Over", new[] { 392f, 311.13f, 233.08f, 174.61f }, 1.6f, 0.38f);
+        // sound like a mistyped option, so the run-ending cue is its own thing: two
+        // alarm beeps, then a minor triad falling onto a low boom.
+        gameOver = TimeUpSting();
 
         // Two short noise bursts, alternating, so a walk cycle does not retrigger
         // an identical sample every stride and sound like a metronome.
@@ -178,7 +178,7 @@ public sealed class AudioKit : MonoBehaviour
     public void PlayCorrect() => effects.PlayOneShot(correct);
     public void PlayWrong() => effects.PlayOneShot(wrong);
     public void PlayVictory() => effects.PlayOneShot(victory);
-    public void PlayGameOver() => effects.PlayOneShot(gameOver);
+    public void PlayGameOver() => effects.PlayOneShot(gameOver, 1f);
 
     /// <summary>
     /// One stride landing. The player alternates the two samples itself, so this
@@ -239,6 +239,59 @@ public sealed class AudioKit : MonoBehaviour
         // keeps its own headroom instead of copying the campus level outright.
         if (menuMusic != null)
             menuMusic.volume = volume * (MenuVolume / DefaultMusicVolume);
+    }
+
+    /// <summary>
+    /// The run-ending cue for a lost clock. Two alarm beeps land first, then a
+    /// minor triad falls onto a low boom: the beeps read as the bell, the fall
+    /// reads as the loss, and the boom carries it on laptop speakers where a
+    /// pure sine would disappear.
+    /// </summary>
+    private static AudioClip TimeUpSting()
+    {
+        const int sampleRate = 44100;
+        const float duration = 2.6f;
+        int length = Mathf.CeilToInt(sampleRate * duration);
+        var samples = new float[length];
+
+        Strike(samples, sampleRate, 880f, 0f, 0.14f, 0.30f);
+        Strike(samples, sampleRate, 880f, 0.17f, 0.14f, 0.26f);
+        Strike(samples, sampleRate, 587.33f, 0.32f, 0.55f, 0.34f);
+        Strike(samples, sampleRate, 466.16f, 0.64f, 0.60f, 0.34f);
+        Strike(samples, sampleRate, 349.23f, 0.98f, 1.45f, 0.36f);
+        Strike(samples, sampleRate, 116.54f, 0.98f, 1.55f, 0.38f);
+
+        // Summing six layers can overshoot on the last chord, so the tail is
+        // clamped rather than left to clip the mixer.
+        for (int i = 0; i < length; i++)
+            samples[i] = Mathf.Clamp(samples[i], -0.95f, 0.95f);
+
+        var clip = AudioClip.Create("Time Up", length, 1, sampleRate, false);
+        clip.SetData(samples, 0);
+        return clip;
+    }
+
+    /// <summary>
+    /// One struck note: fast attack, exponential decay, fundamental plus a quiet
+    /// octave and twelfth so it rings like a bell instead of a test tone.
+    /// </summary>
+    private static void Strike(float[] buffer, int sampleRate, float frequency, float start,
+        float duration, float volume)
+    {
+        int from = Mathf.Clamp(Mathf.RoundToInt(start * sampleRate), 0, buffer.Length);
+        int count = Mathf.Min(Mathf.CeilToInt(duration * sampleRate), buffer.Length - from);
+
+        for (int i = 0; i < count; i++)
+        {
+            float t = (float)i / sampleRate;
+            float attack = Mathf.Clamp01(t / 0.006f);
+            float decay = Mathf.Exp(-3.4f * t / duration);
+            float phase = 2f * Mathf.PI * frequency * t;
+            float wave = Mathf.Sin(phase)
+                + 0.30f * Mathf.Sin(phase * 2f)
+                + 0.12f * Mathf.Sin(phase * 3f);
+            buffer[from + i] += wave * attack * decay * volume * 0.5f;
+        }
     }
 
     private static AudioClip Tone(string name, float[] frequencies, float duration, float volume)
