@@ -9,6 +9,15 @@ public sealed class CampusWorld
 {
     public static readonly Vector3 SpawnPoint = new Vector3(0f, 0.05f, -2f);
 
+    // The flagpole is the shared focal point of the anthem ceremony: when the
+    // player holds the salute or plays the anthem, every student turns to it.
+    public static readonly Vector3 FlagPolePoint = new Vector3(-7f, 0f, 9f);
+
+    // Dead centre of the main walk, and wide enough to fill it: the lower step is
+    // 4.2 m across a 6 m slab. Anything routing bodies across the quad needs this,
+    // or the walk reads as a straight line through the stone.
+    public static readonly Vector3 FountainCentre = new Vector3(0f, 0f, 6f);
+
     public Vector3 GatePosition { get; }
 
     private static readonly Color Grass = new Color(0.29f, 0.52f, 0.30f);
@@ -67,7 +76,7 @@ public sealed class CampusWorld
         Gate(world.transform, new Vector3(0f, 0f, -25f));
         Fence(world.transform);
         TreesAndLamps(world.transform);
-        FlagPole(world.transform, new Vector3(-7f, 0f, 9f));
+        FlagPole(world.transform, FlagPolePoint);
 
         GrassGround.ScatterTufts(world.transform);
 
@@ -802,7 +811,7 @@ public sealed class CampusWorld
     {
         var root = new GameObject("Central Fountain");
         root.transform.SetParent(parent);
-        root.transform.position = new Vector3(0f, 0f, 6f);
+        root.transform.position = FountainCentre;
 
         var stone = new Color(0.77f, 0.76f, 0.73f);
         var stoneDark = new Color(0.60f, 0.59f, 0.57f);

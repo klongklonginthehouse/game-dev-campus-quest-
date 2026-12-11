@@ -16,6 +16,15 @@ public sealed class AudioKit : MonoBehaviour
     // Shared with the pause-menu slider so the mix starts where the control says.
     public const float DefaultMusicVolume = 0.34f;
 
+    // The cues and the footsteps share one source, so the effects slider is a
+    // single master level: the per-cue mixes set in Initialize stay as relative
+    // balance, and this value scales all of them at once.
+    public const float DefaultEffectsVolume = 0.55f;
+
+    // The anthem is a recording on its own source but the player hears it as a
+    // cue, so it rides the effects slider at the headroom it was mixed at.
+    private const float AnthemHeadroom = 0.65f;
+
     // The menu track is a mastered recording and sits hot, so it runs a little
     // under the ambient campus loop to keep the interface clicks readable over it.
     private const float MenuVolume = 0.26f;
@@ -40,7 +49,7 @@ public sealed class AudioKit : MonoBehaviour
         effects = gameObject.AddComponent<AudioSource>();
         effects.playOnAwake = false;
         effects.spatialBlend = 0f;
-        effects.volume = 0.55f;
+        effects.volume = DefaultEffectsVolume;
 
         ambience = gameObject.AddComponent<AudioSource>();
         ambience.playOnAwake = false;
@@ -67,7 +76,7 @@ public sealed class AudioKit : MonoBehaviour
         anthem = gameObject.AddComponent<AudioSource>();
         anthem.playOnAwake = false;
         anthem.spatialBlend = 0f;
-        anthem.volume = 0.65f;
+        anthem.volume = AnthemHeadroom;
         anthem.loop = false;
 
         click = Tone("UI Click", new[] { 660f }, 0.07f, 0.35f);
@@ -240,6 +249,28 @@ public sealed class AudioKit : MonoBehaviour
         if (menuMusic != null)
             menuMusic.volume = volume * (MenuVolume / DefaultMusicVolume);
     }
+
+    /// <summary>
+    /// Master level for every cue: the click, the right/wrong stings, the
+    /// victory fanfare, the time-up bell and both footsteps. The values each cue
+    /// was mixed at in <see cref="Initialize"/> stay intact, so turning this down
+    /// keeps the balance between them instead of flattening the mix.
+    /// </summary>
+    public void SetEffectsVolume(float volume)
+    {
+        float level = Mathf.Clamp01(volume);
+
+        if (effects != null)
+            effects.volume = level;
+
+        // The anthem is a cue to the player even though it lives on its own
+        // source, so it tracks the same slider at its original headroom.
+        if (anthem != null)
+            anthem.volume = level * (AnthemHeadroom / DefaultEffectsVolume);
+    }
+
+    /// <summary>Current effects level, so a slider can open showing the truth.</summary>
+    public float EffectsVolume => effects != null ? effects.volume : DefaultEffectsVolume;
 
     /// <summary>
     /// The run-ending cue for a lost clock. Two alarm beeps land first, then a

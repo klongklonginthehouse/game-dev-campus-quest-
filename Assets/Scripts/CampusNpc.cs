@@ -30,13 +30,31 @@ public sealed class CampusNpc : MonoBehaviour
     private const float Cadence = 4.6f;
 
     private string displayName;
-    private string greeting;
-    private string[] facts;
+    private string[] greetings;
+    private string[][] hints;
     private int factIndex;
     private bool greeted;
 
+    // Which tier the run is on. The students are the difficulty dial the player
+    // talks to: easy spells the method out, medium nudges, hard only points at
+    // where to look. Set before the run starts and left alone until the next one.
+    private QuestDifficulty difficulty = QuestDifficulty.Medium;
+
+    /// <summary>
+    /// One student's whole script: a greeting per tier plus the hints per tier.
+    /// Kept as data so a new line is a string, not a branch inside Talk().
+    /// </summary>
+    private sealed class Dialogue
+    {
+        public string[] Greetings = new string[3];
+        public string[][] Hints = new string[3][];
+    }
+
     private StudentBody body;
     private Transform player;
+
+    /// <summary>The rig, so the graduation celebration can pose the limbs.</summary>
+    internal StudentBody Body => body;
 
     // Patrol: a ping-pong route whose points all sit on the paved walks.
     private Vector3[] route;
@@ -61,15 +79,17 @@ public sealed class CampusNpc : MonoBehaviour
     // ------------------------------------------------------------------
 
     /// <summary>
-    /// The three students. Each walks one arm of the paved network: Ate Joy the
-    /// west side of the crosswalk, Kuya Marco the east side, Bea the northern
-    /// stretch of the main walk. Every waypoint sits inside a path slab, so a
-    /// student is never on the grass.
+    /// The five students, one per subject station. Each walks one arm of the
+    /// paved network nearest the building they look after: Ate Joy the west
+    /// front walk (Library), Kuya Aldrin the east front walk (Science Lab),
+    /// Ate Liway the west crosswalk (History Hall), Kuya Marco the east
+    /// crosswalk (Computer Lab), and Bea the northern main walk (Eco Garden).
+    /// Every waypoint sits inside a path slab, so a student is never on grass.
     /// </summary>
     public static CampusNpc[] BuildAll(Transform parent)
     {
         var joy = Create(parent, "Ate Joy",
-            new[] { new Vector3(-16f, 0.05f, 4f), new Vector3(-5f, 0.05f, 4f) },
+            new[] { new Vector3(-16f, 0.05f, -18f), new Vector3(-5f, 0.05f, -18f) },
             1.05f, 2.4f,
             new StudentLook
             {
@@ -81,12 +101,40 @@ public sealed class CampusNpc : MonoBehaviour
                 Mouth = MouthShape.Smile,
                 Glasses = false
             },
-            "Hello! I'm Ate Joy from the library desk. Need a hint before you answer?",
-            new[]
+            new Dialogue
             {
-                "Did you know a percentage is just a fraction out of one hundred? 18 out of 20 is the same as 90 out of 100.",
-                "Area is length times width. If the sides are given in centimetres, the answer is in square centimetres.",
-                "Watch the wording. A dozen always means twelve, and the wrong choices usually sit right next to it."
+                Greetings = new[]
+                {
+                    "Hello! Ate Joy, library desk. Easy mode, so I can be generous — ask me anything.",
+                    "Hello! I'm Ate Joy from the library desk. Need a hint before you answer?",
+                    "Ate Joy, library desk. Hard mode, so I will only point at the method. Bring your own thinking."
+                },
+                Hints = new[]
+                {
+                    // Easy: the worked step, almost the answer.
+                    new[]
+                    {
+                        "Easy mode: a percentage is a fraction of one hundred. 18 out of 20 — multiply both sides by five and you have 90 out of 100, so 90 percent.",
+                        "Area is length times width, and the unit is squared. A 6 by 4 rectangle is 24 square centimetres. Whatever they give you, multiply, then square the unit.",
+                        "A dozen is twelve and a score is twenty. If the clue says a dozen and a half, the answer is eighteen. Read the number words out loud before you click."
+                    },
+
+                    // Medium: the concept, no arithmetic.
+                    new[]
+                    {
+                        "Did you know a percentage is just a fraction out of one hundred? 18 out of 20 is the same as 90 out of 100.",
+                        "Area is length times width. If the sides are given in centimetres, the answer is in square centimetres.",
+                        "Watch the wording. A dozen always means twelve, and the wrong choices usually sit right next to it."
+                    },
+
+                    // Hard: the method, never the number.
+                    new[]
+                    {
+                        "Hard mode. I will point, not hand it over: look at what the question is measuring before you look at the numbers.",
+                        "Two of those choices come from one wrong operation. Ask yourself which operation the clue actually names.",
+                        "The unit tells you the family of the answer. If it ends in squared, nothing you got by adding can be right."
+                    }
+                }
             });
 
         var marco = Create(parent, "Kuya Marco",
@@ -102,12 +150,35 @@ public sealed class CampusNpc : MonoBehaviour
                 Mouth = MouthShape.Neutral,
                 Glasses = true
             },
-            "Kuya Marco here, I keep this lab running. Ask me anything about the machines.",
-            new[]
+            new Dialogue
             {
-                "Did you know? RAM stands for Random Access Memory. It is the fast workspace a computer clears when you switch it off.",
-                "CPU is Central Processing Unit. The P is Processing, not Personal and not Program.",
-                "WWW is World Wide Web, three words in that exact order, with no extra letters."
+                Greetings = new[]
+                {
+                    "Kuya Marco, this lab is mine. Easy run? Good, I can spell these out for you.",
+                    "Kuya Marco here, I keep this lab running. Ask me anything about the machines.",
+                    "Marco. Hard tier — I will tell you where to look, not what to write."
+                },
+                Hints = new[]
+                {
+                    new[]
+                    {
+                        "Easy mode: RAM is Random Access Memory. The R is Random — not Read, not Rapid. That one letter is the whole question.",
+                        "CPU is Central Processing Unit. Three words, in that order, and the P is Processing. Never Personal, never Program.",
+                        "WWW is World Wide Web. World, Wide, Web — three W's for three words in that exact order. Nothing else goes in front."
+                    },
+                    new[]
+                    {
+                        "Did you know? RAM stands for Random Access Memory. It is the fast workspace a computer clears when you switch it off.",
+                        "CPU is Central Processing Unit. The P is Processing, not Personal and not Program.",
+                        "WWW is World Wide Web, three words in that exact order, with no extra letters."
+                    },
+                    new[]
+                    {
+                        "Hard mode: every acronym in the bank is expanded word for word. Read each choice literally and one will be wrong by a single letter.",
+                        "If a choice adds a word that is not in the acronym, it is the trap. Count the letters before you count on the meaning.",
+                        "Do not trust the longest or the shortest choice. Trust the expansion, word by word."
+                    }
+                }
             });
 
         var bea = Create(parent, "Bea",
@@ -127,19 +198,130 @@ public sealed class CampusNpc : MonoBehaviour
                 // matching the campus livery she works in at the Eco Garden.
                 Skirt = new Color(0.13f, 0.44f, 0.22f)
             },
-            "Hi! I'm Bea from the Eco Garden. Want a tip before you answer the garden question?",
-            new[]
+            new Dialogue
             {
-                "Did you know the 3R's go in order? Reduce first, then Reuse, then Recycle. Reduction always outranks recycling.",
-                "A reusable bottle beats recycling a hundred plastic ones, because the best waste is the waste never made.",
-                "Trees help mostly by absorbing carbon dioxide and giving oxygen back. Shade is the bonus, not the main job."
+                Greetings = new[]
+                {
+                    "Hi! Bea from the Eco Garden. Easy mode — I can give you these straight, no riddles.",
+                    "Hi! I'm Bea from the Eco Garden. Want a tip before you answer the garden question?",
+                    "Bea, Eco Garden. Hard mode. I will nudge you, but the answer is yours to find."
+                },
+                Hints = new[]
+                {
+                    new[]
+                    {
+                        "Easy mode: the three R's go Reduce, Reuse, Recycle — in that order. Reduce is first and strongest, so the answer that avoided the waste wins.",
+                        "A reusable bottle beats recycling a hundred plastic ones, every time. The best waste is the waste you never made.",
+                        "Trees mainly take in carbon dioxide and give back oxygen. Shade is a bonus, not the job. If a choice says shade, it is the decoy."
+                    },
+                    new[]
+                    {
+                        "Did you know the 3R's go in order? Reduce first, then Reuse, then Recycle. Reduction always outranks recycling.",
+                        "A reusable bottle beats recycling a hundred plastic ones, because the best waste is the waste never made.",
+                        "Trees help mostly by absorbing carbon dioxide and giving oxygen back. Shade is the bonus, not the main job."
+                    },
+                    new[]
+                    {
+                        "Hard mode: order decides every 3R question. The best answer is the one that produced no rubbish in the first place.",
+                        "Watch the choice that sounds green but still creates waste. Recycling is last in the chain, not first.",
+                        "If two choices both look good, the one that acts earlier in the chain is the one they want."
+                    }
+                }
             });
 
-        return new[] { joy, marco, bea };
+        var aldrin = Create(parent, "Kuya Aldrin",
+            new[] { new Vector3(6f, 0.05f, -18f), new Vector3(17f, 0.05f, -18f) },
+            1.15f, 2.2f,
+            new StudentLook
+            {
+                Skin = new Color(0.88f, 0.72f, 0.58f),
+                SkinShade = new Color(0.77f, 0.61f, 0.48f),
+                Hair = new Color(0.09f, 0.07f, 0.06f),
+                Haircut = Haircut.ShortFringe,
+                Eyes = EyeShape.Wide,
+                Mouth = MouthShape.Open,
+                Glasses = true
+            },
+            new Dialogue
+            {
+                Greetings = new[]
+                {
+                    "Kuya Aldrin, science lab. Easy mode — I will explain the whole thing, so lean on me.",
+                    "Kuya Aldrin, science lab. Ask me about anything living, burning, freezing or falling.",
+                    "Aldrin. Hard tier. I will name the family of the answer and nothing more."
+                },
+                Hints = new[]
+                {
+                    new[]
+                    {
+                        "Easy mode: birds lay eggs. A chicken is a bird — dogs, cats and cows are mammals and give birth instead. Pick the bird.",
+                        "Water freezes at 0 degrees Celsius and boils at 100. Between those it stays liquid, so the answer is the number at the bottom of that range.",
+                        "A natural light source makes its own light. The Sun does. The Moon only bounces sunlight back, and a shadow is the absence of light, not a source."
+                    },
+                    new[]
+                    {
+                        "H2O — two hydrogen and one oxygen. The little 2 counts the hydrogens, and the letter with no number is the single oxygen.",
+                        "Gravity is the only force on that list that reaches across empty space. The rest need contact or a charge to do anything.",
+                        "A liquid turning into a gas is evaporation. Condensation is the same trip run backwards, gas becoming liquid again."
+                    },
+                    new[]
+                    {
+                        "Hard mode: think about which part of the cell burns fuel to make ATP. The name they want is not the one that stores the DNA.",
+                        "Newton's second law puts acceleration in the formula, not velocity. Look for the choice whose second word is the one that changes with force.",
+                        "Neutral is the middle of the pH scale, not either end. Seven is the middle. Zero and fourteen are the extremes."
+                    }
+                }
+            });
+
+        var liway = Create(parent, "Ate Liway",
+            new[] { new Vector3(-16f, 0.05f, 4f), new Vector3(-5f, 0.05f, 4f) },
+            0.95f, 2.8f,
+            new StudentLook
+            {
+                Skin = new Color(0.82f, 0.63f, 0.48f),
+                SkinShade = new Color(0.71f, 0.52f, 0.39f),
+                Hair = new Color(0.19f, 0.12f, 0.08f),
+                Haircut = Haircut.SidePart,
+                Eyes = EyeShape.Almond,
+                Mouth = MouthShape.Smile,
+                Glasses = false
+            },
+            new Dialogue
+            {
+                Greetings = new[]
+                {
+                    "Ate Liway, History Hall. Easy mode — dates, names, colours, I will hand them over.",
+                    "Ate Liway from the History Hall. Need a date, a name or a colour before you answer?",
+                    "Liway, History Hall. Hard tier — I will help you rule choices out, not pick one."
+                },
+                Hints = new[]
+                {
+                    new[]
+                    {
+                        "Easy mode: the capital is Manila, and it has been since the Spanish period. Cebu, Davao and Baguio are regional centres, not the capital.",
+                        "Jose Rizal is on the one-peso coin, and he is also the national hero. That name will keep coming back in this station, so learn it once.",
+                        "On the flag: blue is peace, red is war and courage, white is purity. Read which band the question names before you read the choices."
+                    },
+                    new[]
+                    {
+                        "Julian Felipe wrote the melody in 1898. Jose Palma wrote the lyrics later — two different people, and the question names the melody.",
+                        "Kawit, Cavite, June 12, 1898. A year ending in 96 or 01 is a neighbouring event, not this one.",
+                        "Bonifacio founded the Katipunan in 1892. La Liga Filipina was Rizal's, and it came just before."
+                    },
+                    new[]
+                    {
+                        "Hard mode: these dates cluster around the revolution. Biak-na-Bato sits between the outbreak and the declaration, so rule out both ends first.",
+                        "Tydings-McDuffie set a ten-year transition under the Commonwealth. The number they want is the decade, not the year that followed it.",
+                        "The Silangs belong to Ilocos. If a choice is a province famous for a different revolt, it is a decoy, not a location."
+                    }
+                }
+            });
+
+        return new[] { joy, aldrin, liway, marco, bea };
     }
 
     private static CampusNpc Create(Transform parent, string name, Vector3[] route,
-        float walkSpeed, float pauseSeconds, StudentLook look, string greeting, string[] facts)
+        float walkSpeed, float pauseSeconds, StudentLook look, Dialogue dialogue)
     {
         var host = new GameObject("Student " + name);
         host.transform.SetParent(parent, false);
@@ -147,8 +329,8 @@ public sealed class CampusNpc : MonoBehaviour
 
         var npc = host.AddComponent<CampusNpc>();
         npc.displayName = name;
-        npc.greeting = greeting;
-        npc.facts = facts;
+        npc.greetings = dialogue.Greetings;
+        npc.hints = dialogue.Hints;
         npc.route = route;
         npc.walkSpeed = walkSpeed;
         npc.pauseSeconds = pauseSeconds;
@@ -250,8 +432,8 @@ public sealed class CampusNpc : MonoBehaviour
 
     /// <summary>
     /// Turns to the player when they are close, otherwise keeps the walk heading.
-    /// The rotation is on the body root, never the host, so the speech bubble keeps
-    /// its own upright orientation and the billboard stays stable.
+    /// The rotation is on the body root, never the host, so the speech bubble
+    /// keeps its own upright orientation and the billboard stays stable.
     /// </summary>
     private void UpdateFacing(bool playerNear)
     {
@@ -328,22 +510,43 @@ public sealed class CampusNpc : MonoBehaviour
     }
 
     /// <summary>
-    /// First press greets, every press after that hands out the next fact and
-    /// wraps around, so a player can farm the same student for every hint.
+    /// Picks which tier's script this student answers from. Called once when the
+    /// run is set up, before the player can reach anyone, so the greeting the
+    /// player hears already matches the clock they picked.
+    /// </summary>
+    public void SetDifficulty(QuestDifficulty tier)
+    {
+        difficulty = tier;
+        greeted = false;
+        factIndex = 0;
+        HideBubble();
+    }
+
+    /// <summary>
+    /// First press greets, every press after that hands out the next hint for the
+    /// current tier and wraps around, so a player can farm the same student for
+    /// every hint they have.
     /// </summary>
     public void Talk()
     {
+        int tier = Mathf.Clamp((int)difficulty, 0, 2);
+        string[] lines = hints != null ? hints[tier] : null;
+        if (lines == null || lines.Length == 0)
+            return;
+
         string line;
 
         if (!greeted)
         {
             greeted = true;
-            line = greeting;
+            line = greetings != null && greetings.Length > tier
+                ? greetings[tier]
+                : "Hi, I'm " + displayName + ".";
         }
         else
         {
-            line = facts[factIndex];
-            factIndex = (factIndex + 1) % facts.Length;
+            line = lines[factIndex];
+            factIndex = (factIndex + 1) % lines.Length;
         }
 
         ShowBubble(line);

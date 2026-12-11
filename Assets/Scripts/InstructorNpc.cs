@@ -29,10 +29,18 @@ public sealed class InstructorNpc : MonoBehaviour
     private string displayName;
     private StudentBody body;
     private SpeechBubble bubble;
+
+    /// <summary>The rig, so the graduation celebration can pose the limbs.</summary>
+    internal StudentBody Body => body;
+
     private Transform player;
     private Quaternion restRotation;
     private bool asked;
     private float idlePhase;
+
+    // She is the one who sets expectations before the clock starts, so she is
+    // also the one who tells the player how generous the students will be.
+    private QuestDifficulty difficulty = QuestDifficulty.Medium;
 
     public string DisplayName => displayName;
 
@@ -133,7 +141,13 @@ public sealed class InstructorNpc : MonoBehaviour
         Vector3 offset = target.position - transform.position;
         offset.y = 0f;
         if (offset.sqrMagnitude > FaceRange * FaceRange || offset.sqrMagnitude < 0.0001f)
+        {
+            // Out of range she drifts back to her post facing, which is also how
+            // she recovers her bearing after a ceremony turns her to the flag.
+            body.Root.rotation = Quaternion.Slerp(body.Root.rotation, restRotation,
+                Mathf.Clamp01(TurnSpeed * 0.5f * Time.deltaTime));
             return;
+        }
 
         Quaternion desired = Quaternion.LookRotation(offset.normalized, Vector3.up);
         body.Root.rotation = Quaternion.Slerp(body.Root.rotation, desired,
@@ -146,14 +160,49 @@ public sealed class InstructorNpc : MonoBehaviour
     }
 
     /// <summary>
+    /// Sets which tier she is briefing, and puts her back to un-asked so the
+    /// question is asked once more for this run. The student hint policy below
+    /// follows from the same value.
+    /// </summary>
+    public void SetDifficulty(QuestDifficulty tier)
+    {
+        difficulty = tier;
+        asked = false;
+        HideBubble();
+    }
+
+    /// <summary>
+    /// What the students will and will not give away at this tier. Said out loud
+    /// in the briefing so the player is never surprised by how blunt or how coy
+    /// Ate Joy turns out to be.
+    /// </summary>
+    private string HintPolicy()
+    {
+        switch (difficulty)
+        {
+            case QuestDifficulty.Easy:
+                return "On easy the students are generous: they will walk you through the method and "
+                    + "come close to telling you the answer. Use them.";
+            case QuestDifficulty.Hard:
+                return "On hard the students only point. They will tell you where to look, never what to "
+                    + "write, so do not expect the answer out of them.";
+            default:
+                return "On medium the students nudge: a rule here, a definition there, enough to check "
+                    + "your thinking but not to replace it.";
+        }
+    }
+
+    /// <summary>
     /// The line she opens the briefing with, so the player knows the clock is
     /// frozen before they wander off. Shown automatically when the run starts.
     /// </summary>
     public void Greet()
     {
         bubble.Show(displayName,
-            "Welcome to SNSU! The clock has not started yet. Walk the campus and get your bearings, "
-            + "then come back and tell me you are ready.");
+            "Welcome to SNSU! You are on "
+            + DifficultyKit.LabelFor(difficulty)
+            + ", so the clock has not started yet. Walk the campus and get your bearings, then come "
+            + "back and tell me you are ready. " + HintPolicy());
     }
 
     /// <summary>
@@ -167,8 +216,10 @@ public sealed class InstructorNpc : MonoBehaviour
         {
             asked = true;
             bubble.Show(displayName,
-                "Ready for the SNSU Campus Challenge? Five stations, a clock that only runs once "
-                + "I say go, and a wrong answer costs you ten seconds. Press E once more to start.");
+                "Ready for the SNSU Campus Challenge on "
+                + DifficultyKit.LabelFor(difficulty)
+                + "? Five stations, a clock that only runs once I say go, and a wrong answer costs you "
+                + "ten seconds. Press E once more to start.");
             return false;
         }
 

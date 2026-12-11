@@ -55,14 +55,20 @@ public sealed class GameUI : MonoBehaviour
     private Button easyButton;
     private Button resumeButton;
     private Slider optionsMusicSlider;
+    private Slider optionsEffectsSlider;
     private Slider brightnessSlider;
 
     // Hidden side-quest video (Rick Roll, 17 s) + the pop-up that follows it.
+    private const string SideQuestVideoResource = "rikkyrold";
+    private const string SideQuestVideoFile = "rikkyrold.mp4";
+    private const string SideQuestVideoTrack = "RickRollTheme";
     private GameObject sideQuestVideoPanel;
     private RawImage sideQuestVideoImage;
     private VideoPlayer sideQuestVideoPlayer;
     private RenderTexture sideQuestRenderTexture;
+    private AudioSource sideQuestVideoAudio;
     private GameObject sideQuestPlayAgainPanel;
+    private bool sideQuestVideoFromFile;
 
     // Full-screen tint that dims or lifts the whole 3D view. It is the first
     // child of the canvas, so every panel draws over it and the brightness
@@ -137,7 +143,7 @@ public sealed class GameUI : MonoBehaviour
 
         startButton = ButtonArea("Start Quest", mainPanel.transform, "START QUEST",
             new Vector2(0f, 20f), new Vector2(360f, 72f), ButtonColor, () => game.OpenDifficulty());
-        ButtonArea("Options", mainPanel.transform, "OPTIONS",
+        ButtonArea("Settings", mainPanel.transform, "SETTINGS",
             new Vector2(0f, -68f), new Vector2(360f, 72f), new Color(0.20f, 0.34f, 0.46f, 1f),
             () => game.OpenOptions());
         ButtonArea("How To Play", mainPanel.transform, "HOW TO PLAY",
@@ -207,16 +213,15 @@ public sealed class GameUI : MonoBehaviour
             "W A S D  -  Move        SHIFT  -  Sprint        SPACE  -  Jump\n" +
             "MOUSE  -  Look around        E  -  Talk to a student / enter a station\n" +
             "1 2 3 4  -  Pick answer A B C D        V  -  Toggle first / third person view\n" +
-            "F  -  Anthem stance        ESC  -  Pause or close a challenge\n" +
+            "F  -  Stand at attention        ESC  -  Pause or close a challenge\n" +
             "G  -  Play / stop Lupang Hinirang        MIDDLE MOUSE  -  Camera to the character's front\n\n" +
             "<b>SCORING</b>\n" +
             "Each correct answer is worth 100 points plus a time bonus. A wrong answer costs 10 seconds,\n" +
             "and the clock keeps running while a question is open.\n\n" +
             "<b>TIPS</b>\n" +
-            "Three students patrol the paths: Ate Joy, Kuya Marco and Bea. They stop as you approach; press E twice for hints.\n" +
+            "Five students patrol the paths, one per station: Ate Joy (Math), Kuya Aldrin (Science), Ate Liway (History), Kuya Marco (IT), Bea (Environment). Press E twice for hints — how much they give away follows the difficulty you picked.\n" +
             "The gold beacons are visible from the main walk. Use the building signs as landmarks.\n" +
-            "Press F at the flagpole to hold the national-anthem stance, hand over the heart.\n" +
-            "Press G to play Lupang Hinirang; the campus loop mutes itself until the recording ends.\n" +
+            "Press F to hold the national-anthem stance, right hand flat over the heart — your avatar's salute alone. Press G to play or stop Lupang Hinirang; the campus loop mutes itself for as long as the recording sounds.\n" +
             "Pause any time with ESC if you need a breather.";
 
         // The guide is 26 lines and used to overflow its 620-tall box, so the
@@ -238,31 +243,42 @@ public sealed class GameUI : MonoBehaviour
     /// </summary>
     private void BuildOptions()
     {
-        optionsPanel = Fill("Options", canvas.transform, PanelColor).gameObject;
-        TextArea("Title", optionsPanel.transform, "OPTIONS", 58, TextAnchor.MiddleCenter,
+        optionsPanel = Fill("Settings", canvas.transform, PanelColor).gameObject;
+        TextArea("Title", optionsPanel.transform, "SETTINGS", 58, TextAnchor.MiddleCenter,
             GoldColor, new Vector2(0.5f, 0.5f), new Vector2(900f, 100f), new Vector2(0f, 250f),
             FontStyle.Bold);
         TextArea("Subtitle", optionsPanel.transform,
-            "Sound and display. Both apply immediately, in the menu and during a run.",
+            "Sound and display. Everything applies immediately, in the menu and during a run.",
             24, TextAnchor.MiddleCenter, TextColor, new Vector2(0.5f, 0.5f),
-            new Vector2(1000f, 60f), new Vector2(0f, 175f));
+            new Vector2(1000f, 60f), new Vector2(0f, 180f));
 
         TextArea("MusicLabel", optionsPanel.transform, "MUSIC VOLUME", 22, TextAnchor.MiddleCenter,
-            TextColor, new Vector2(0.5f, 0.5f), new Vector2(420f, 30f), new Vector2(0f, 90f),
+            TextColor, new Vector2(0.5f, 0.5f), new Vector2(420f, 30f), new Vector2(0f, 112f),
             FontStyle.Bold);
-        optionsMusicSlider = SliderArea("MusicVolume", optionsPanel.transform, new Vector2(0f, 52f),
+        optionsMusicSlider = SliderArea("MusicVolume", optionsPanel.transform, new Vector2(0f, 76f),
             new Vector2(420f, 26f), sfx != null ? sfx.MusicVolume : AudioKit.DefaultMusicVolume,
             new UnityEngine.Events.UnityAction<float>((v) => sfx.SetMusicVolume(v)));
 
-        TextArea("BrightnessLabel", optionsPanel.transform, "BRIGHTNESS", 22, TextAnchor.MiddleCenter,
-            TextColor, new Vector2(0.5f, 0.5f), new Vector2(420f, 30f), new Vector2(0f, -8f),
+        // Cues get their own level so a player who wants the music loud can keep
+        // the click and the time-up bell quiet, or the reverse. They share one
+        // master in AudioKit, so this is a single slider, not one per cue.
+        TextArea("EffectsLabel", optionsPanel.transform, "SOUND EFFECTS", 22, TextAnchor.MiddleCenter,
+            TextColor, new Vector2(0.5f, 0.5f), new Vector2(420f, 30f), new Vector2(0f, 24f),
             FontStyle.Bold);
-        brightnessSlider = SliderArea("Brightness", optionsPanel.transform, new Vector2(0f, -46f),
+        optionsEffectsSlider = SliderArea("EffectsVolume", optionsPanel.transform,
+            new Vector2(0f, -12f), new Vector2(420f, 26f),
+            sfx != null ? sfx.EffectsVolume : AudioKit.DefaultEffectsVolume,
+            new UnityEngine.Events.UnityAction<float>((v) => sfx.SetEffectsVolume(v)));
+
+        TextArea("BrightnessLabel", optionsPanel.transform, "BRIGHTNESS", 22, TextAnchor.MiddleCenter,
+            TextColor, new Vector2(0.5f, 0.5f), new Vector2(420f, 30f), new Vector2(0f, -64f),
+            FontStyle.Bold);
+        brightnessSlider = SliderArea("Brightness", optionsPanel.transform, new Vector2(0f, -100f),
             new Vector2(420f, 26f), Mathf.InverseLerp(MinBrightness, MaxBrightness, brightness),
             new UnityEngine.Events.UnityAction<float>(
                 (v) => ApplyBrightness(Mathf.Lerp(MinBrightness, MaxBrightness, v))));
 
-        ButtonArea("Back", optionsPanel.transform, "BACK", new Vector2(0f, -175f),
+        ButtonArea("Back", optionsPanel.transform, "BACK", new Vector2(0f, -225f),
             new Vector2(260f, 64f), ButtonColor, () => game.CloseOptions());
     }
 
@@ -369,11 +385,11 @@ public sealed class GameUI : MonoBehaviour
             GoldColor, new Vector2(0.5f, 0.5f), new Vector2(520f, 90f), new Vector2(0f, 170f), FontStyle.Bold);
 
         // Same three actions as the main menu, plus resume: the pause card is a
-        // menu, so OPTIONS sits where it sits out there. Volume and brightness
-        // are no longer duplicated inline - the options screen owns them.
+        // menu, so SETTINGS sits where it sits out there. Volume and brightness
+        // are no longer duplicated inline - the settings screen owns them.
         resumeButton = ButtonArea("Resume", pausePanel.transform, "RESUME", new Vector2(0f, 105f),
             new Vector2(340f, 54f), ButtonColor, () => game.Resume());
-        ButtonArea("Options", pausePanel.transform, "OPTIONS", new Vector2(0f, 38f),
+        ButtonArea("Settings", pausePanel.transform, "SETTINGS", new Vector2(0f, 38f),
             new Vector2(340f, 54f), new Color(0.24f, 0.34f, 0.46f, 1f), () => game.OpenOptions());
         ButtonArea("Instructions", pausePanel.transform, "HOW TO PLAY", new Vector2(0f, -29f),
             new Vector2(340f, 54f), new Color(0.22f, 0.30f, 0.42f, 1f), () => game.OpenInstructions());
@@ -419,14 +435,94 @@ public sealed class GameUI : MonoBehaviour
         rt.color = Color.white;
         sideQuestVideoImage = rt;
 
+        // Keep the 16:9 frame inside whatever screen the player has, so the clip
+        // letterboxes instead of stretching on a 4:3 or ultrawide display.
+        var fitter = surface.AddComponent<AspectRatioFitter>();
+        fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+        fitter.aspectRatio = 16f / 9f;
+
         sideQuestVideoPlayer = sideQuestVideoPanel.AddComponent<VideoPlayer>();
         sideQuestVideoPlayer.playOnAwake = false;
+        sideQuestVideoPlayer.waitForFirstFrame = true;
+        sideQuestVideoPlayer.skipOnDrop = false;
+        sideQuestVideoPlayer.isLooping = false;
         sideQuestVideoPlayer.renderMode = VideoRenderMode.RenderTexture;
         sideQuestVideoPlayer.targetTexture = sideQuestRenderTexture;
         // The clip's audio track is what trips Windows Media Foundation
         // (0xc00d36e6 "attribute not found"). Play video-only to be safe.
         sideQuestVideoPlayer.audioOutputMode = VideoAudioOutputMode.None;
-        sideQuestVideoPlayer.url = "file://" + System.IO.Path.Combine(Application.streamingAssetsPath, "RickRoll.mp4").Replace('\\', '/');
+        sideQuestVideoPlayer.errorReceived += (player, message) =>
+            Debug.LogWarning("[SideQuest] video error: " + message);
+        sideQuestVideoPlayer.prepareCompleted += StartSideQuestPlayback;
+
+        // The song rides its own AudioSource rather than the VideoPlayer's audio
+        // output. A clip imported with importAudio: 0 carries no track to fail, and
+        // the mp3 never asks Media Foundation to open a container at all. That is
+        // the whole reason the audio and the picture are two separate assets.
+        sideQuestVideoAudio = sideQuestVideoPanel.AddComponent<AudioSource>();
+        sideQuestVideoAudio.playOnAwake = false;
+        sideQuestVideoAudio.loop = false;
+        sideQuestVideoAudio.spatialBlend = 0f;
+        sideQuestVideoAudio.clip = Resources.Load<AudioClip>(SideQuestVideoTrack);
+
+        if (sideQuestVideoAudio.clip == null)
+            Debug.LogWarning("[SideQuest] no song at Resources/" + SideQuestVideoTrack + ".mp3");
+
+        LoadSideQuestClip(false);
+    }
+
+    /// <summary>
+    /// Fires when the clip is decoded and ready. Picture and song start on the same
+    /// call, so the two stay together without a manual offset.
+    /// </summary>
+    private void StartSideQuestPlayback(VideoPlayer player)
+    {
+        player.Play();
+
+        if (sideQuestVideoAudio == null || sideQuestVideoAudio.clip == null)
+            return;
+
+        // The song follows the music slider at its own headroom: unity at the
+        // default level, silent at zero, so the settings screen tells the truth.
+        float level = sfx != null && AudioKit.DefaultMusicVolume > 0f
+            ? sfx.MusicVolume / AudioKit.DefaultMusicVolume
+            : 1f;
+
+        sideQuestVideoAudio.volume = Mathf.Clamp01(level);
+        sideQuestVideoAudio.Stop();
+        sideQuestVideoAudio.Play();
+    }
+
+    /// <summary>
+    /// Points the video player at the imported clip in Resources, which is the
+    /// reliable path: Unity transcodes the file at import, so playback never asks
+    /// Media Foundation to open the container itself. The StreamingAssets copy is
+    /// the fallback for a machine whose importer refuses the file.
+    /// </summary>
+    private void LoadSideQuestClip(bool forceFile)
+    {
+        var clip = forceFile ? null : Resources.Load<VideoClip>(SideQuestVideoResource);
+        if (clip != null)
+        {
+            sideQuestVideoFromFile = false;
+            sideQuestVideoPlayer.source = VideoSource.VideoClip;
+            sideQuestVideoPlayer.clip = clip;
+            return;
+        }
+
+        var path = System.IO.Path
+            .Combine(Application.streamingAssetsPath, SideQuestVideoFile)
+            .Replace('\\', '/');
+
+        sideQuestVideoFromFile = true;
+        sideQuestVideoPlayer.source = VideoSource.Url;
+        sideQuestVideoPlayer.url = "file://" + path;
+        // Control no audio tracks, so the player never asks Media Foundation to open
+        // the container's AAC stream. That request is what returns 0xc00d36e6 here.
+        sideQuestVideoPlayer.controlledAudioTrackCount = 0;
+
+        if (!System.IO.File.Exists(path))
+            Debug.LogWarning("[SideQuest] no clip in Resources and no file at " + path);
     }
 
     private void BuildSideQuestPlayAgain()
@@ -583,6 +679,8 @@ public sealed class GameUI : MonoBehaviour
         // screen, and it has to show them when it returns.
         if (optionsMusicSlider != null && sfx != null)
             optionsMusicSlider.SetValueWithoutNotify(sfx.MusicVolume);
+        if (optionsEffectsSlider != null && sfx != null)
+            optionsEffectsSlider.SetValueWithoutNotify(sfx.EffectsVolume);
         if (brightnessSlider != null)
             brightnessSlider.SetValueWithoutNotify(
                 Mathf.InverseLerp(MinBrightness, MaxBrightness, brightness));
@@ -614,17 +712,52 @@ public sealed class GameUI : MonoBehaviour
     {
         HideAll();
         sideQuestVideoPanel.SetActive(true);
-        if (sideQuestVideoPlayer != null)
-        {
-            sideQuestVideoPlayer.Stop();
-            sideQuestVideoPlayer.Play();
-        }
+        RestartSideQuestVideo();
+    }
+
+    /// <summary>
+    /// Rewinds the clip and prepares it. Playback starts on prepareCompleted, which
+    /// is what makes a clip survive the panel being switched off between runs.
+    /// </summary>
+    public void RestartSideQuestVideo()
+    {
+        if (sideQuestVideoAudio != null)
+            sideQuestVideoAudio.Stop();
+
+        if (sideQuestVideoPlayer == null)
+            return;
+
+        sideQuestVideoPlayer.Stop();
+        sideQuestVideoPlayer.Prepare();
+    }
+
+    /// <summary>
+    /// True once the player is actually pushing frames out. A prepared player that
+    /// decoded nothing reports false here, which is what the game watches to decide
+    /// whether the screen is going to stay black.
+    /// </summary>
+    public bool SideQuestVideoHasFrames =>
+        sideQuestVideoPlayer != null
+        && sideQuestVideoPlayer.isPrepared
+        && sideQuestVideoPlayer.isPlaying
+        && sideQuestVideoPlayer.frame > 0;
+
+    /// <summary>Second attempt on the other source, used when the first produced no frames.</summary>
+    public void RetrySideQuestVideo()
+    {
+        if (sideQuestVideoPlayer == null)
+            return;
+        sideQuestVideoPlayer.Stop();
+        LoadSideQuestClip(!sideQuestVideoFromFile);
+        RestartSideQuestVideo();
     }
 
     public void HideSideQuestVideo()
     {
         if (sideQuestVideoPlayer != null)
             sideQuestVideoPlayer.Stop();
+        if (sideQuestVideoAudio != null)
+            sideQuestVideoAudio.Stop();
         sideQuestVideoPanel.SetActive(false);
     }
 

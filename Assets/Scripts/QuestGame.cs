@@ -24,7 +24,7 @@ public sealed class QuestGame : MonoBehaviour
     // How long the toga is held on screen before the result card comes up. Four
     // seconds is long enough to walk the eye over the whole outfit: robe, trim,
     // sleeves, mortarboard, tassel.
-    private const float GraduationHold = 4f;
+    private const float GraduationHold = 9f;
 
     private readonly List<ChallengeStation> stations = new();
     private readonly List<CampusNpc> npcs = new();
@@ -42,6 +42,8 @@ public sealed class QuestGame : MonoBehaviour
     private bool sideQuestVideoPlaying;
     private float sideQuestVideoTimer;
     private const float SideQuestVideoLength = 17f;
+    private bool sideQuestVideoFrameSeen;
+    private bool sideQuestVideoFallbackTried;
     private QuestDifficulty difficulty = QuestDifficulty.Medium;
     private float timeLeft;
     private float graduationTimer;
@@ -54,6 +56,7 @@ public sealed class QuestGame : MonoBehaviour
     private bool advancePending;
     private FirstPersonPlayer player;
     private InstructorNpc instructor;
+    private GraduationCelebration celebration;
     private GameUI ui;
     private AudioKit audioKit;
     private Vector3 gatePosition;
@@ -96,6 +99,29 @@ public sealed class QuestGame : MonoBehaviour
         if (sideQuestVideoPlaying)
         {
             sideQuestVideoTimer += Time.unscaledDeltaTime;
+
+            if (!sideQuestVideoFrameSeen && ui.SideQuestVideoHasFrames)
+                sideQuestVideoFrameSeen = true;
+
+            // A player that decodes nothing would leave the screen black for the
+            // whole seventeen seconds. One retry on the other source, then skip the
+            // clip outright so the side quest still finishes.
+            if (!sideQuestVideoFrameSeen)
+            {
+                if (sideQuestVideoTimer >= 4f)
+                {
+                    Debug.LogWarning("[SideQuest] no video frames after 4 s, skipping the clip.");
+                    StopSideQuestVideo();
+                    return;
+                }
+
+                if (sideQuestVideoTimer >= 1.8f && !sideQuestVideoFallbackTried)
+                {
+                    sideQuestVideoFallbackTried = true;
+                    ui.RetrySideQuestVideo();
+                }
+            }
+
             if (sideQuestVideoTimer >= SideQuestVideoLength)
                 StopSideQuestVideo();
             return;
@@ -355,8 +381,23 @@ public sealed class QuestGame : MonoBehaviour
         graduationTimer = GraduationHold;
         HideBubbles();
         player.PlayGraduation();
+        celebration = GraduationCelebration.Begin(player.transform, npcs, instructor, gatePosition);
         audioKit.PlayVictory();
         ui.UpdateHud(this, "Graduating...");
+    }
+
+    /// <summary>
+    /// Tears the party down and puts every student back on their beat. Called
+    /// before a run resets and before the menu opens, so the confetti and the
+    /// crowd never leak into the next state.
+    /// </summary>
+    private void ClearCelebration()
+    {
+        if (celebration == null)
+            return;
+
+        celebration.Stop();
+        celebration = null;
     }
 
     private void TryInteract()
@@ -489,6 +530,7 @@ public sealed class QuestGame : MonoBehaviour
         SetCursor(false);
         Time.timeScale = 1f;
         audioKit.PlayClick();
+        audioKit.StopAnthem();
         audioKit.PlayMusic();
         audioKit.StopMenuMusic();
         if (instructor != null)
@@ -499,6 +541,15 @@ public sealed class QuestGame : MonoBehaviour
     {
         for (int i = 0; i < stations.Count; i++)
             stations[i].SetPool(ChallengeSystem.PoolFor(stations[i].Title, difficulty));
+
+        // The students are the second half of the dial: their hints and their
+        // greeting change with the tier, so easy actually feels easier than hard
+        // beyond just the clock and the question bank.
+        for (int i = 0; i < npcs.Count; i++)
+            npcs[i].SetDifficulty(difficulty);
+
+        if (instructor != null)
+            instructor.SetDifficulty(difficulty);
     }
 
     /// <summary>Leaves the briefing and starts the mission clock.</summary>
@@ -524,6 +575,9 @@ public sealed class QuestGame : MonoBehaviour
         pauseReturn = state;
         state = State.Paused;
         Time.timeScale = 0f;
+        // The anthem lives on its own source, so freezing time does not silence
+        // it; a recording over the pause card would fight the interface clicks.
+        audioKit.StopAnthem();
         HideBubbles();
         ui.ShowPause();
         SetCursor(true);
@@ -571,6 +625,7 @@ public sealed class QuestGame : MonoBehaviour
 
     public void ShowMainMenu()
     {
+        ClearCelebration();
         state = State.MainMenu;
         Time.timeScale = 1f;
         audioKit.StopAnthem();
@@ -647,7 +702,18 @@ public sealed class QuestGame : MonoBehaviour
             return;
         sideQuestVideoPlaying = true;
         sideQuestVideoTimer = 0f;
-        Time.timeScale = 0f;
+        sideQuestVideoFrameSeen = false;
+        sideQuestVideoFallbackTried = false;
+        // Deliberately not Time.timeScale = 0. The VideoPlayer renders on its own
+        // clock, and a frozen game timeline is one way to end up with a prepared
+        // clip that never puts out a frame. The player is frozen instead, and the
+        // mission clock already stops because Update returns above.
+        if (player != null)
+            player.enabled = false;
+        // The campus loop would sit under the song like a second radio. It comes
+        // back with the next run; the card that follows this offers only restart
+        // or menu, and both of those set music themselves.
+        audioKit.StopMusic();
         SetCursor(true);
         ui.ShowSideQuestVideo();
     }
@@ -656,6 +722,8 @@ public sealed class QuestGame : MonoBehaviour
     {
         sideQuestVideoPlaying = false;
         Time.timeScale = 1f;
+        if (player != null)
+            player.enabled = true;
         ui.HideSideQuestVideo();
         ui.ShowSideQuestPlayAgain();
     }
@@ -708,11 +776,16 @@ public sealed class QuestGame : MonoBehaviour
 
     private void ResetRun()
     {
+        ClearCelebration();
+        // A run that was interrupted while the video owned the screen has to come
+        // back with the player component switched on and the timeline running.
+        if (player != null)
+            player.enabled = true;
+        Time.timeScale = 1f;
         timeLeft = DifficultyKit.SecondsFor(difficulty);
         solvedCount = 0;
         score = 0;
         activeStation = null;
-        audioKit.StopAnthem();
         ResetSideQuest();
         // Re-enable any scrolls/portal from a previous run.
         foreach (var s in FindObjectsOfType<SideQuestScroll>())
